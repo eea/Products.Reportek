@@ -4,7 +4,10 @@ from Products.Five import BrowserView
 from Products.Reportek.events import LocalRolesChangedEvent
 from zope.event import notify
 
+from AccessControl.Permissions import change_permissions
+
 from .csrf import protect
+from .organisations import allowed, organisation_collection
 
 
 class RolesMGMTAPI(BrowserView):
@@ -51,7 +54,14 @@ class RolesMGMTAPI(BrowserView):
             has_action = action and action in ["add", "remove"]
             if uid and obl_folder and country and c_folder and has_action:
                 c_path = "/".join([obl_folder, country, c_folder])
-                obj = self.context.unrestrictedTraverse(c_path, None)
+                obj = organisation_collection(
+                    self.context, obl_folder, country, c_folder
+                )
+                if obj is not None and not allowed(change_permissions, obj):
+                    self.request.RESPONSE.setStatus(403)
+                    error = {"title": "Error", "description": "Not allowed"}
+                    res["errors"].append(error)
+                    return json.dumps(res)
                 try:
                     user = self.context.acl_users.getUser(uid)
                     wrapped_user = user.__of__(self.context.acl_users)

@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 import plone.protect.interfaces
+from AccessControl.SecurityManagement import newSecurityManager
 from plone.protect.authenticator import createToken
 from plone.protect.utils import getRootKeyManager
 from zExceptions import Forbidden
@@ -16,6 +17,7 @@ from zope.globalrequest import setRequest
 from ZPublisher.HTTPRequest import HTTPRequest
 from ZPublisher.HTTPResponse import HTTPResponse
 
+from Products.Reportek.Collection import manage_addCollection
 from Products.Reportek.api.csrf import is_service_request
 from Products.Reportek.api.org_collections import OrgCollections
 from Products.Reportek.api.roles import RolesMGMTAPI
@@ -49,10 +51,42 @@ OWNERSHIP = {
 }
 
 
+def add_collections(app, *ids, **kw):
+    """Report collections nested as /ids[0]/ids[1]/..."""
+    parent = app
+    for id in ids:
+        if id not in parent.objectIds():
+            manage_addCollection(
+                parent.manage_addProduct["Reportek"],
+                kw.get("title", id) if id == ids[-1] else id,
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                [],
+                allow_collections=1,
+                id=id,
+            )
+        parent = parent[id]
+    return parent
+
+
 class CSRFTestBase(BaseTest):
     def afterSetUp(self):
         super().afterSetUp()
         getRootKeyManager(self.app)
+
+    def add_collections(self, *ids, **kw):
+        return add_collections(self.app, *ids, **kw)
+
+    def login_as_registry(self, roles=("Manager",)):
+        """Act as the account of the registry, a user of the site."""
+        acl_users = self.app.acl_users
+        acl_users.userFolderAddUser("registry", "x", list(roles), [])
+        user = acl_users.getUser("registry").__of__(acl_users)
+        newSecurityManager(None, user)
 
     def request(self, method="GET", auth=BASIC, form=None, body=None, **environ):
         """A request as Zope builds it from what the client sends."""
@@ -160,10 +194,9 @@ class UpdateOrganisationNameTest(CSRFTestBase):
         self.assertExempt(request)
 
     def test_renames_the_collection(self):
-        self.app.manage_addFolder("obl")
-        self.app.obl.manage_addFolder("de")
-        self.app.obl.de.manage_addFolder("company1", title="Old name")
-        company = self.app.obl.de.company1
+        # the account of the registry may change the collection
+        self.login_as_registry()
+        company = self.add_collections("obl", "de", "company1", title="Old name")
         company.manage_changeCollection = Mock()
         form = dict(ORG_FORM, obligation_folder_name="obl", oldcompany_account="")
         result = self.call(self.request("GET", form=form))
@@ -187,9 +220,9 @@ class ManageOwnershipTest(CSRFTestBase):
         # requests.post(url, data=json.dumps(form), auth=BDR_API_AUTH,
         #               headers={"Content-type": "application/json"})
         self.app.acl_users.userFolderAddUser("company_user", "x", [], [])
-        self.app.manage_addFolder("obl")
-        self.app.obl.manage_addFolder("de")
-        self.app.obl.de.manage_addFolder("company1")
+        self.add_collections("obl", "de", "company1")
+        # the account of the registry may change the roles there
+        self.login_as_registry()
         request = self.request(
             "POST", body=json.dumps(OWNERSHIP), CONTENT_TYPE="application/json"
         )

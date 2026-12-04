@@ -3,6 +3,9 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: BDR, the registry API acts only on the collections of the
+        organisations, with the permissions the same change needs on the site;
+        add tests
 * security: BDR, revoking a role from the role management pages, the
         registry API, the change of owner or the collection sync reindexes
         what is inside the collection, as from the ZMI; add tests
