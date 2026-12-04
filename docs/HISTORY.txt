@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the accepted status of files is set with POST, from the forms of
+        the envelope, and only for its files; add tests
 * security: the files of an envelope are added, changed, deleted, moved away
         or renamed by the user working on it (or a manager), and not once it
         is released, as the envelope's file operations offer it; the workflow

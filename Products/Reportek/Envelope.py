@@ -40,6 +40,7 @@ import transaction
 import xlwt
 from AccessControl import ClassSecurityInfo, Unauthorized
 from AccessControl.class_init import InitializeClass
+from AccessControl.requestmethod import requestmethod
 from AccessControl.Permissions import delete_objects, view_management_screens
 from AccessControl.SecurityManagement import getSecurityManager
 from App.Common import package_home
@@ -2351,6 +2352,7 @@ class Envelope(
 
     security.declareProtected(change_feedback, "setAcceptTime")
 
+    @requestmethod("POST")
     def setAcceptTime(
         self, ids="", sortby="id", how="desc", qs=1, size=20, REQUEST=None
     ):
@@ -2365,13 +2367,15 @@ class Envelope(
 
     security.declareProtected(change_feedback, "bulkAcceptTime")
 
+    @requestmethod("POST")
     def bulkAcceptTime(self, ids, action, REQUEST=None):
         """ """
         msg = {"info": {}, "err": {}}
 
         for k in RepUtils.utConvertLinesToList(ids):
-            doc = getattr(self, k, None)
-            if doc is None:
+            # a file of the envelope, not anything found by acquisition
+            doc = self._getOb(k, None)
+            if getattr(doc, "meta_type", None) != METATYPE_DOCUMENT:
                 msg["err"][k] = 1
             else:
                 if action == "accept":

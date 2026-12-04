@@ -501,6 +501,8 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
 
     security.declareProtected("Change Feedback", "set_accept_time")
 
+    # set with the forms of the envelope (POST); scripts call it
+    @zpublish(False)
     def set_accept_time(self, totime=1):
         """Sets the accept time or clears it if totime != 1"""
         if totime == 1:
