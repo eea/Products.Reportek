@@ -3,6 +3,10 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the roles of users acting on workflow steps are checked by
+        default (enforce); an engine keeps the value saved on its
+        properties page. Before upgrading, list the accounts the QA service
+        delivers results with in the engine properties (QA service accounts)
 * security: a step assigned to a user is completed or deactivated by that
         user (or a manager), as the envelope's operations offer it, whichever
         action completes it; dummy and automatic steps are run only as such;

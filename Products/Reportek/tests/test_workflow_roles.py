@@ -124,6 +124,13 @@ class WorkflowRolesTest(WorkflowTestBase):
         self.assertEqual(logger.log.call_args[0][3], "refused")
         self.assertIn("Workflow role check", message)
 
+    def test_an_engine_that_never_saved_the_setting_refuses(self):
+        self.engine.__dict__.pop("workflow_role_check", None)
+        with patch(LOGGER):
+            with self.assertRaises(Unauthorized):
+                self.activate()
+        self.assertEqual(self.wi.status, "inactive")
+
     def test_enforce_refuses_a_user_without_the_step_roles(self):
         self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
         with patch(LOGGER):
@@ -263,8 +270,8 @@ class WorkflowRoleCheckSettingTest(WorkflowTestBase):
         self.engine.REQUEST["REQUEST_METHOD"] = "POST"
         self.engine.manage_properties()
 
-    def test_default_is_log_only(self):
-        self.assertEqual(self.engine.workflow_role_check, WORKFLOW_ROLE_CHECK_LOG)
+    def test_default_is_enforce(self):
+        self.assertEqual(self.engine.workflow_role_check, WORKFLOW_ROLE_CHECK_ENFORCE)
 
     def test_saved_from_the_properties_page(self):
         self.save("enforce")

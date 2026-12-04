@@ -52,7 +52,6 @@ from Products.Reportek.constants import (
     ENGINE_ID,
     METATYPE_WORKITEM,
     WORKFLOW_ROLE_CHECK_ENFORCE,
-    WORKFLOW_ROLE_CHECK_LOG,
     WORKFLOW_ROLE_CHECK_OFF,
 )
 from Products.Reportek.exceptions import ApplicationException
@@ -585,7 +584,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         managers apart. Logs or refuses as ReportekEngine.workflow_role_check
         says."""
         engine = getattr(self, ENGINE_ID, None)
-        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_LOG)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
         if mode == WORKFLOW_ROLE_CHECK_OFF or is_expected:
             return
         security_manager = getSecurityManager()
@@ -642,7 +641,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         user it is assigned to. Depending on ReportekEngine.workflow_role_check
         it does nothing, logs, or also refuses."""
         engine = getattr(self, ENGINE_ID, None)
-        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_LOG)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
         if mode == WORKFLOW_ROLE_CHECK_OFF:
             return
         security_manager = getSecurityManager()
@@ -701,7 +700,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         account is one of ReportekEngine.qa_service_accounts (managers always
         may). Logs or refuses as ReportekEngine.workflow_role_check says."""
         engine = getattr(self, ENGINE_ID, None)
-        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_LOG)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
         if mode == WORKFLOW_ROLE_CHECK_OFF:
             return
         security_manager = getSecurityManager()

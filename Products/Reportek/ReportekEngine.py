@@ -312,8 +312,9 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
     QA_application = ""
     qa_httpres = False
     # whether users acting on workflow steps directly must hold the step's
-    # roles: off, log (only report who would be refused) or enforce
-    workflow_role_check = constants.WORKFLOW_ROLE_CHECK_LOG
+    # roles: off, log (only report who would be refused) or enforce, the
+    # default (an engine keeps the value saved on its properties page)
+    workflow_role_check = constants.WORKFLOW_ROLE_CHECK_ENFORCE
     # the accounts the QA service delivers results with; checked as
     # workflow_role_check says
     qa_service_accounts = ()
