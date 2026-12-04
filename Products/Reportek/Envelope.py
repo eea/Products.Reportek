@@ -100,6 +100,7 @@ from Products.Reportek.permissions import (
     audit_envelopes,
     change_envelopes,
     change_feedback,
+    manage_openflow,
     release_envelopes,
 )
 
@@ -108,6 +109,8 @@ from .constants import (
     METATYPE_BLOB_FILE,
     METATYPE_ENVELOPE,
     WORKFLOW_ENGINE_ID,
+    WORKFLOW_ROLE_CHECK_ENFORCE,
+    WORKFLOW_ROLE_CHECK_OFF,
 )
 from .exceptions import InvalidPartOfYear
 
@@ -1071,6 +1074,9 @@ class Envelope(
                         and obl_process.absolute_url(1) != self.process_path
                         and self.status != "complete"
                     ):
+                        # restarting the workflow ends the current step,
+                        # whoever works on it: as the form offers it
+                        self._check_workflow_sync()
                         self.setProcess(obl_process.absolute_url(1))
                         begin_act = obl_process.begin
                         wk = self.getListOfWorkitems()[-1]
@@ -1102,6 +1108,32 @@ class Envelope(
                 message="The properties of %s have been changed!" % self.id,
                 action="./",
             )
+
+    def _check_workflow_sync(self):
+        """Whether the user may move the envelope to the workflow of its new
+        obligations, which ends its current step: the properties form offers
+        it to those who see the management screens, or who manage the
+        workflow. Logs or refuses as ReportekEngine.workflow_role_check says."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
+        if mode == WORKFLOW_ROLE_CHECK_OFF:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        if (
+            "Manager" in user.getRolesInContext(self)
+            or security_manager.checkPermission(manage_openflow, self)
+            or security_manager.checkPermission(view_management_screens, self)
+        ):
+            return
+        logger.warning(
+            "Workflow sync check (%s): refused for %s on %s",
+            mode,
+            user.getUserName(),
+            self.absolute_url(1),
+        )
+        if mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("You are not allowed to change the workflow.")
 
     security.declareProtected(
         permission_manage_properties_envelopes, "manage_changeEnvelope"

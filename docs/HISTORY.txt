@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: moving an envelope to the workflow of its new obligations is for
+        those the properties form offers it to; add tests
 * security: the roles of users acting on workflow steps are checked by
         default (enforce); an engine keeps the value saved on its
         properties page. Before upgrading, list the accounts the QA service
