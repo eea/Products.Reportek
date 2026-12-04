@@ -1,4 +1,4 @@
-"""The accepted status of files is set with POST."""
+"""The accepted status of files is set with POST and leads back to a page of the site."""
 
 import io
 from unittest.mock import Mock
@@ -28,6 +28,9 @@ class AcceptTimeTest(WorkflowTestBase):
         request.processInputs()
         request.other["SESSION"] = Mock()
         return request
+
+    def location(self, request):
+        return request.RESPONSE.headers.get("location")
 
     def test_only_with_post(self):
         for name, args in (("setAcceptTime", ()), ("bulkAcceptTime", ("", "x"))):
@@ -60,3 +63,12 @@ class AcceptTimeTest(WorkflowTestBase):
 
         self.assertTrue(zpublish_marked(Document.set_accept_time))
         self.assertFalse(Document.set_accept_time.__zpublishable__)
+
+    def test_back_to_the_page_on_this_site_only(self):
+        request = self.request("POST", "https://evil.example/")
+        self.env.setAcceptTime(REQUEST=request)
+        self.assertEqual(self.location(request), self.env.absolute_url())
+        back = self.env.absolute_url() + "/statuses"
+        request = self.request("POST", back)
+        self.env.bulkAcceptTime("", "accept", REQUEST=request)
+        self.assertEqual(self.location(request), back)

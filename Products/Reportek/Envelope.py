@@ -93,6 +93,7 @@ from Products.Reportek.RepUtils import (
     get_zip_cache,
     parse_uri,
     refuse_when_frozen,
+    safe_redirect_url,
 )
 from Products.Reportek.vocabularies import REPORTING_PERIOD_DESCRIPTION
 from Products.Reportek.permissions import (
@@ -2363,7 +2364,7 @@ class Envelope(
             else:
                 k.set_accept_time(0)
         if REQUEST:
-            REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+            REQUEST.RESPONSE.redirect(self._back_url(REQUEST))
 
     security.declareProtected(change_feedback, "bulkAcceptTime")
 
@@ -2387,7 +2388,11 @@ class Envelope(
 
         if REQUEST:
             REQUEST.SESSION.set("msg", msg)
-            REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+            REQUEST.RESPONSE.redirect(self._back_url(REQUEST))
+
+    def _back_url(self, REQUEST):
+        """The page the user came from, if it is on this site."""
+        return safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
 
     security.declareProtected("View", "has_permission")
 

@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: a user is sent back to the page they came from only if it is on
+        the site; add tests
 * security: the accepted status of files is set with POST, from the forms of
         the envelope, and only for its files; add tests
 * security: the files of an envelope are added, changed, deleted, moved away

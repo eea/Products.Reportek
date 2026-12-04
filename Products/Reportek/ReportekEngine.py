@@ -90,7 +90,7 @@ from Products.Reportek.RegistryManagement import (
     lookup_stats,
     prefetch_requests,
 )
-from Products.Reportek.RepUtils import getToolByName
+from Products.Reportek.RepUtils import getToolByName, safe_redirect_url
 from Products.Reportek.permissions import audit_envelopes
 
 # product imports
@@ -2837,7 +2837,9 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         if new_lang:
             new_lang = normalize_lang(new_lang)
             self.REQUEST.RESPONSE.setCookie("reportek_language", new_lang, path="/")
-            self.REQUEST.RESPONSE.redirect(self.REQUEST["HTTP_REFERER"])
+            self.REQUEST.RESPONSE.redirect(
+                safe_redirect_url(self.REQUEST.get("HTTP_REFERER", ""), self)
+            )
 
     if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR:
         # called by the envelope methods, which check the permissions

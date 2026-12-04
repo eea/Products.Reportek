@@ -7,7 +7,11 @@ from .base_admin import BaseAdmin
 from plone.memoize.ram import global_cache
 
 from Products.Reportek.constants import CONTENT_TYPE_JSON, ENGINE_ID
-from Products.Reportek.RepUtils import fix_json_from_id, replace_keys
+from Products.Reportek.RepUtils import (
+    fix_json_from_id,
+    replace_keys,
+    safe_redirect_url,
+)
 
 logger = logging.getLogger("Reportek")
 
@@ -536,7 +540,9 @@ class SatelliteRegistryManagement(BaseAdmin):
             str(company_id), old_collection_id, country_code, domain, user
         )
         if came_from:
-            return self.request.response.redirect(came_from)
+            return self.request.response.redirect(
+                safe_redirect_url(came_from, self.context)
+            )
 
     def unlockCompany(
         self,
@@ -556,4 +562,6 @@ class SatelliteRegistryManagement(BaseAdmin):
             str(company_id), old_collection_id, country_code, domain, user
         )
         if came_from:
-            return self.request.response.redirect(came_from)
+            return self.request.response.redirect(
+                safe_redirect_url(came_from, self.context)
+            )

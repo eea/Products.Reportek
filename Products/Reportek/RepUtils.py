@@ -462,8 +462,8 @@ def safe_redirect_url(url, context, default=None):
     ``context``).
 
     Relative paths are kept; absolute http(s) URLs only on the host of the
-    request. Anything else (other hosts, ``//host``, backslashes, other
-    schemes) gives ``default``.
+    request. Anything else (other hosts, ``//host`` or more slashes,
+    backslashes, other schemes) gives ``default``.
     """
     from urllib.parse import urlsplit
 
@@ -473,6 +473,9 @@ def safe_redirect_url(url, context, default=None):
         return default
     url = url.strip()
     if not url or "\\" in url or any(ord(c) < 32 for c in url):
+        return default
+    # browsers read any number of leading slashes as the start of a host
+    if url.startswith("//"):
         return default
     parts = urlsplit(url)
     if not parts.scheme and not parts.netloc:

@@ -265,7 +265,12 @@ class RemoteConverter(Converter):
                 )
                 % message,
             )
-            self.REQUEST.SESSION.set("redirect_to", self.REQUEST["HTTP_REFERER"])
+            self.REQUEST.SESSION.set(
+                "redirect_to",
+                RepUtils.safe_redirect_url(
+                    self.REQUEST.get("HTTP_REFERER", ""), file_obj
+                ),
+            )
             if result is not None:
                 result.close()
             return file_obj.note()

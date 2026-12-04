@@ -397,7 +397,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     safe_redirect_url(REQUEST["DestinationURL"], self)
                 )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(manage_openflow, "resumeInstance")
 
@@ -416,7 +418,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     safe_redirect_url(REQUEST["DestinationURL"], self)
                 )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(manage_openflow, "handle_wk_response")
 
@@ -441,7 +445,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     safe_redirect_url(self.REQUEST["DestinationURL"], self)
                 )
             else:
-                self.REQUEST.RESPONSE.redirect(self.REQUEST["HTTP_REFERER"])
+                self.REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(self.REQUEST.get("HTTP_REFERER", ""), self)
+                )
         return json.dumps(data, indent=4)
 
     security.declareProtected(manage_openflow, "terminateInstance")
@@ -460,7 +466,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     safe_redirect_url(REQUEST["DestinationURL"], self)
                 )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(use_openflow, "startInstance")
 
@@ -1267,7 +1275,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     safe_redirect_url(REQUEST["DestinationURL"], self)
                 )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected("View", "getPreviousActor")
 
@@ -1387,7 +1397,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             if coming_from is not None:
                 REQUEST.RESPONSE.redirect(safe_redirect_url(coming_from, self))
             else:
-                REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(manage_openflow, "endFallinWorkitem")
 
@@ -1406,7 +1418,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     safe_redirect_url(REQUEST["DestinationURL"], self)
                 )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declarePublic("getActiveWorkitemsForMe")
 
@@ -1764,7 +1778,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                         safe_redirect_url(REQUEST["DestinationURL"], self)
                     )
                 else:
-                    REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                    REQUEST.RESPONSE.redirect(
+                        safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                    )
         else:
             if REQUEST:
                 REQUEST.SESSION.set("note_content_type", "text/html")
