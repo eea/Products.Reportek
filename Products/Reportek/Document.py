@@ -1323,6 +1323,7 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         REQUEST=None,
     ):
         """Manage the edited values"""
+        RepUtils.check_file_edit(self, "change files")
         if content_type is not None:
             self.content_type = content_type
         if xml_schema_location is not None:
@@ -1389,6 +1390,7 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         self, file="", content_type="", REQUEST=None, preserve_mtime=False
     ):
         """Upload file from local directory"""
+        RepUtils.check_file_edit(self, "change files")
 
         if not content_type:
             content_type = self._get_content_type(file)

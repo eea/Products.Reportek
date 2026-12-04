@@ -3,6 +3,11 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the files of an envelope are added, changed, deleted, moved away
+        or renamed by the user working on it (or a manager), and not once it
+        is released, as the envelope's file operations offer it; the workflow
+        items are removed by managers only; deleting a feedback deletes only
+        feedback; add tests
 * security: a step is forwarded only on a transition that leaves it and, but
         for managers, that the workflow itself takes; add tests
 * security: moving an envelope to the workflow of its new obligations is for

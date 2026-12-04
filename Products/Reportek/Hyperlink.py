@@ -30,6 +30,7 @@ from OFS.SimpleItem import SimpleItem
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek import RepUtils
 from Products.Reportek.CatalogAware import CatalogAware
+from Products.Reportek.constants import METATYPE_HYPERLINK
 from Products.Reportek.RepUtils import refuse_when_frozen
 from Products.Reportek.permissions import change_envelopes
 
@@ -77,7 +78,7 @@ def manage_addHyperlink(self, id="", title="", hyperlinkurl="", REQUEST=None):
 class ReportHyperlink(CatalogAware, SimpleItem, PropertyManager):
     """A Hyperlink allows indexing and conversions."""
 
-    meta_type = "Report Hyperlink"
+    meta_type = METATYPE_HYPERLINK
     icon = "++resource++images/hyperlink.gif"
 
     # what management options are there?
@@ -133,6 +134,7 @@ class ReportHyperlink(CatalogAware, SimpleItem, PropertyManager):
         REQUEST=None,
     ):
         """Edits the properties."""
+        RepUtils.check_file_edit(self, "change files")
         self.title = title
         self.hyperlinkurl = hyperlinkurl
         if applyRestriction:

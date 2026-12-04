@@ -71,7 +71,12 @@ from Products.Reportek.RepUtils import (
     safe_redirect_url,
 )
 from Products.Reportek.workitem import workitem
-from Products.Reportek.permissions import manage_openflow, use_openflow
+from Products.Reportek.permissions import (
+    add_envelopes,
+    change_envelopes,
+    manage_openflow,
+    use_openflow,
+)
 
 RMQ_MESSAGE_FORMAT = "{}|{}"  # the message of the queue: url|frequency
 
@@ -704,6 +709,85 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         )
         if refused and mode == WORKFLOW_ROLE_CHECK_ENFORCE:
             raise Unauthorized("You are not allowed to do this on this step.")
+
+    def _user_edits_files(self):
+        """Whether the request publishes an action of the reporters on this
+        envelope or on one of its files: one protected by Change Envelopes or
+        Add Envelopes (uploads, conversions, edits), not a workflow action,
+        an application or a service."""
+        request = getattr(self, "REQUEST", None)
+        published = request.get("PUBLISHED") if hasattr(request, "get") else None
+        owner = getattr(published, "__self__", None)
+        name = getattr(published, "__name__", None)
+        if owner is None or not name:
+            return False
+        owner_base = aq_base(owner)
+        if owner_base is not aq_base(self):
+            owner_id = getattr(owner_base, "getId", lambda: None)()
+            child = self._getOb(owner_id, None) if owner_id else None
+            if child is None or aq_base(child) is not owner_base:
+                return False
+        # the permission protecting the method (read on the class: wrappers
+        # do not show it)
+        roles = getattr(type(owner_base), name + "__roles__", None)
+        return getattr(roles, "__name__", None) in (change_envelopes, add_envelopes)
+
+    # what a user publishes to bring a file in from elsewhere (WebDAV COPY or
+    # MOVE, paste): the published method is not one of this envelope's
+    USER_TRANSFERS = ("COPY", "MOVE", "manage_pasteObjects")
+
+    def _check_file_edit(self, action, transfer=False):
+        """A reporter's action that adds or changes files of the envelope: for
+        the user working on it, not once it is released (as the envelope's
+        file operations offer it). With ``transfer`` (a file added) also when
+        the file is brought in from elsewhere. Code acting as the owner of
+        the envelope (RepUtils.manage_as_owner) is not checked."""
+        request = getattr(self, "REQUEST", None)
+        if getattr(request, "_reportek_as_owner", False):
+            return
+        published = request.get("PUBLISHED") if hasattr(request, "get") else None
+        transferred = (
+            transfer and getattr(published, "__name__", None) in self.USER_TRANSFERS
+        )
+        if transferred or self._user_edits_files():
+            self._check_active_for_me(action, refuse_released=True)
+
+    def _check_active_for_me(self, action, refuse_released=False):
+        """For a user changing the files of the envelope directly: whether a
+        workitem is active for them (assigned to them or to nobody), as the
+        envelope's file operations are offered only then, and with
+        ``refuse_released`` whether the envelope is not released; managers
+        always may. Logs or refuses as ReportekEngine.workflow_role_check
+        says."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
+        if mode == WORKFLOW_ROLE_CHECK_OFF:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        name = user.getUserName()
+        if "Manager" in user.getRolesInContext(self) or (
+            security_manager.checkPermission(manage_openflow, self)
+        ):
+            verdict = "allowed (manager)"
+        elif refuse_released and getattr(self, "released", False):
+            verdict = "refused (released)"
+        elif any(w.actor in (name, "") for w in self.getActiveWorkitems()):
+            verdict = "allowed"
+        else:
+            verdict = "refused (no workitem active for them)"
+        refused = verdict.startswith("refused")
+        logger.log(
+            logging.WARNING if refused else logging.INFO,
+            "Envelope file check (%s): %s %s on %s by %s",
+            mode,
+            verdict,
+            action,
+            self.absolute_url(1),
+            name,
+        )
+        if refused and mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("You are not working on this envelope.")
 
     def _check_service_account(self, action):
         """For a request delivering automation results directly: whether its

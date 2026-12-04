@@ -564,6 +564,18 @@ def temporary_named_copy(source_file):
     return tmp_file
 
 
+def check_file_edit(obj, action):
+    """For a file of an envelope: the envelope's check of a reporter's action
+    that changes it (see EnvelopeInstance._check_file_edit). Nothing for a
+    file outside an envelope."""
+    from Acquisition import aq_inner, aq_parent
+
+    parent = aq_parent(aq_inner(obj))
+    check = getattr(parent, "_check_file_edit", None)
+    if check is not None:
+        check(action)
+
+
 def http_response_with_file(
     request, response, data_file, content_type, file_size, file_mtime
 ):

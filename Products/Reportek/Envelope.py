@@ -47,7 +47,7 @@ from DateTime import DateTime
 from DateTime.interfaces import SyntaxError
 from OFS.role import RoleManager
 from plone.protect.interfaces import IDisableCSRFProtection
-from zExceptions import Forbidden
+from zExceptions import BadRequest, Forbidden
 from zipstream import ZIP_DEFLATED, ZipStream
 from zope.component import getMultiAdapter
 from zope.event import notify
@@ -107,7 +107,10 @@ from Products.Reportek.permissions import (
 from .constants import (
     ENGINE_ID,
     METATYPE_BLOB_FILE,
+    METATYPE_DOCUMENT,
     METATYPE_ENVELOPE,
+    METATYPE_FEEDBACK,
+    METATYPE_HYPERLINK,
     WORKFLOW_ENGINE_ID,
     WORKFLOW_ROLE_CHECK_ENFORCE,
     WORKFLOW_ROLE_CHECK_OFF,
@@ -385,6 +388,47 @@ class Envelope(
     def manage_delObjects(self, ids=None, REQUEST=None):
         """Delete the named objects, unless the envelope is frozen"""
         return super().manage_delObjects(ids or [], REQUEST)
+
+    # what a user publishes to remove a file of the envelope: delete it, move
+    # it away (cut and paste, WebDAV MOVE), rename it, copy another over it
+    # (WebDAV COPY or MOVE with Overwrite)
+    USER_REMOVALS = (
+        "manage_delObjects",
+        "manage_pasteObjects",
+        "manage_renameObject",
+        "manage_renameObjects",
+        "DELETE",
+        "MOVE",
+        "COPY",
+    )
+
+    # what a user may remove; the workitems (the workflow and its history)
+    # are for managers
+    USER_REMOVABLE = (METATYPE_DOCUMENT, METATYPE_HYPERLINK, METATYPE_FEEDBACK)
+    # the files of the envelope
+    FILE_META_TYPES = (METATYPE_DOCUMENT, METATYPE_HYPERLINK)
+
+    def _delObject(self, id, dp=1, suppress_events=False):
+        # every removal of a file ends here, whichever way it was asked for;
+        # the applications and services that remove files are not checked
+        request = getattr(self, "REQUEST", None)
+        published = request.get("PUBLISHED") if hasattr(request, "get") else None
+        if getattr(published, "__name__", None) in self.USER_REMOVALS:
+            child = self._getOb(id, None)
+            meta_type = getattr(child, "meta_type", None)
+            if meta_type not in self.USER_REMOVABLE and not self._manages_workflow():
+                raise Unauthorized("Only managers may remove this.")
+            self._check_active_for_me("delete files", refuse_released=True)
+        return super()._delObject(id, dp=dp, suppress_events=suppress_events)
+
+    def _setObject(self, id, object, roles=None, user=None, set_owner=1, **kw):
+        # every file added ends here (uploads, conversions, copies, a file
+        # replaced by another of the same name)
+        if getattr(object, "meta_type", None) in self.FILE_META_TYPES:
+            self._check_file_edit("add files", transfer=True)
+        return super()._setObject(
+            id, object, roles=roles, user=user, set_owner=set_owner, **kw
+        )
 
     security.declareProtected(change_envelopes, "manage_cutObjects")
     security.declareProtected(change_envelopes, "manage_copyObjects")
@@ -1534,6 +1578,9 @@ class Envelope(
     @refuse_when_frozen
     def manage_deleteFeedback(self, file_id="", REQUEST=None):
         """ """
+        feedback = self._getOb(file_id, None) if isinstance(file_id, str) else None
+        if getattr(feedback, "meta_type", None) != METATYPE_FEEDBACK:
+            raise BadRequest("Not a feedback of this envelope")
         self.manage_delObjects(file_id)
         REQUEST.RESPONSE.redirect(self.absolute_url())
 
