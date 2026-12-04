@@ -25,6 +25,7 @@ import requests
 from AccessControl import ClassSecurityInfo, Unauthorized, getSecurityManager
 from AccessControl.class_init import InitializeClass
 from AccessControl.Permissions import view, view_management_screens
+from Acquisition import aq_inner, aq_parent
 from OFS.SimpleItem import SimpleItem
 from zExceptions import BadRequest
 from ZODB.POSException import POSKeyError
@@ -308,6 +309,18 @@ class LocalHttpConverter(Converter):
         else:
             return file_obj
 
+    def _companion(self, container, file_name, extension):
+        """The .shx or .dbf file of a shapefile, next to it (not acquired from
+        elsewhere), if the user may view it."""
+        companion = container._getOb(".".join([file_name, extension]), None)
+        if companion is None:
+            raise BadRequest("The .%s file of this shapefile is missing" % extension)
+        if not getSecurityManager().checkPermission("View", companion):
+            raise Unauthorized(
+                "You are not allowed to view the .%s file of this shapefile" % extension
+            )
+        return companion
+
     def convert(self, file_obj, converter_id, extra_params=None):
         url = "%s%s" % (self.get_local_http_converters_url(), self.convert_url)
         # We could have a valid '' here
@@ -318,10 +331,12 @@ class LocalHttpConverter(Converter):
         file_handles = [data] if hasattr(data, "close") else []
         accepts_shp = any(["shp" in item for item in self.ct_input])
         if accepts_shp:
-            shp_container = file_obj.aq_parent
-            file_name = file_obj.id.split(".")[0]
-            shx_file = shp_container.unrestrictedTraverse(".".join([file_name, "shx"]))
-            dbf_file = shp_container.unrestrictedTraverse(".".join([file_name, "dbf"]))
+            # the folder that holds the shapefile
+            shp_container = aq_parent(aq_inner(file_obj))
+            # the name without its last extension: a.b.shp goes with a.b.shx
+            file_name = file_obj.id.rsplit(".", 1)[0]
+            shx_file = self._companion(shp_container, file_name, "shx")
+            dbf_file = self._companion(shp_container, file_name, "dbf")
             shx_data = self.get_file_data(shx_file)
             dbf_data = self.get_file_data(dbf_file)
             files["shx"] = shx_data
