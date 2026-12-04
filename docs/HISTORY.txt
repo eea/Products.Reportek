@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: a step is forwarded only on a transition that leaves it and, but
+        for managers, that the workflow itself takes; add tests
 * security: moving an envelope to the workflow of its new obligations is for
         those the properties form offers it to; add tests
 * security: the roles of users acting on workflow steps are checked by

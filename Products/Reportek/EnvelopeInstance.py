@@ -42,6 +42,7 @@ from DateTime import DateTime
 from OFS.Folder import Folder
 from zope.globalrequest import getRequest
 from zope.interface import alsoProvides
+from zExceptions import BadRequest
 from ZPublisher.BaseRequest import BaseRequest
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
@@ -50,6 +51,8 @@ from Products.Reportek.constants import (
     CONTENT_TYPE_JSON,
     DEFAULT_CATALOG,
     ENGINE_ID,
+    METATYPE_ACTIVITY,
+    METATYPE_TRANSITION,
     METATYPE_WORKITEM,
     WORKFLOW_ROLE_CHECK_ENFORCE,
     WORKFLOW_ROLE_CHECK_OFF,
@@ -607,6 +610,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         if mode == WORKFLOW_ROLE_CHECK_ENFORCE:
             raise Unauthorized("This step is not %s." % expected)
 
+    def _manages_workflow(self):
+        """Whether the user is a manager or manages the workflow here."""
+        security_manager = getSecurityManager()
+        return "Manager" in security_manager.getUser().getRolesInContext(self) or bool(
+            security_manager.checkPermission(manage_openflow, self)
+        )
+
     def _current_user_name(self):
         return getSecurityManager().getUser().getUserName()
 
@@ -1012,17 +1022,38 @@ class EnvelopeInstance(CatalogAware, Folder, object):
 
     # Test on path type was not in Openflow
     def getDestinations(self, workitem_id, path=None):
+        process = self.unrestrictedTraverse(self.process_path)
         if path:
-            transition_list = [path]
+            # only a transition that leaves the workitem's activity
+            activity = self.getActivity(workitem_id)
+            transition = getattr(aq_base(process), str(path), None)
+            if (
+                activity is None
+                or getattr(transition, "meta_type", None) != METATYPE_TRANSITION
+                or transition.From != activity.id
+            ):
+                raise BadRequest("Not a transition from this step")
+            # the route the workflow takes itself (its conditions, the
+            # branches of a split), unless a manager forces another
+            if not self._manages_workflow():
+                routed = self.getNextTransitions(workitem_id)
+                if str(path) not in routed:
+                    raise BadRequest("The workflow does not take this transition")
+                if activity.split_mode == "and" and len(routed) > 1:
+                    raise BadRequest("This step goes on all its transitions")
+            transition_list = [str(path)]
         else:
             transition_list = self.getNextTransitions(workitem_id)
         destinations = []
-        process = self.unrestrictedTraverse(self.process_path)
 
         for transition_id in transition_list:
             activity_to_id = getattr(process, transition_id).To
-            activity_to = getattr(process, activity_to_id)
-            if getattr(process, activity_to_id).join_mode == "and":
+            # the activity of this process, not one acquired from elsewhere
+            activity_to = getattr(aq_base(process), activity_to_id, None)
+            if getattr(activity_to, "meta_type", None) != METATYPE_ACTIVITY:
+                raise BadRequest("The transition leads to no step")
+            activity_to = process._getOb(activity_to_id)
+            if activity_to.join_mode == "and":
                 blocked_init = activity_to.getIncomingTransitionsNumber() - 1
             else:
                 blocked_init = 0
