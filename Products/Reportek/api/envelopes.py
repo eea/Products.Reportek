@@ -12,7 +12,6 @@ from Products.Reportek.blob import StorageError
 from Products.Reportek.catalog import listAllowedAdminRolesAndUsers
 from Products.Reportek.config import (
     DEPLOYMENT_BDR,
-    DEPLOYMENT_CDR,
     REPORTEK_DEPLOYMENT,
 )
 from Products.Reportek.constants import (
@@ -377,8 +376,7 @@ class EnvelopesAPI(BrowserView):
 
     def get_security_query(self):
         """Return the query that limits the envelopes to the ones that the user
-        is allowed to view, which is empty for the deployments that are not
-        limited.
+        is allowed to view, on every deployment.
 
         The allowedRolesAndUsers index has the roles that can view an object
         and the users that hold a local role, which are also groups, so the
@@ -391,8 +389,6 @@ class EnvelopesAPI(BrowserView):
         get_middleware_access. Only the users with the roles that give access
         to the API, which are not the ones of the companies, call this.
         """
-        if REPORTEK_DEPLOYMENT not in (DEPLOYMENT_CDR, DEPLOYMENT_BDR):
-            return {}
         user = getSecurityManager().getUser()
         allowed = listAllowedAdminRolesAndUsers(user)
         if hasattr(aq_base(user), "getGroups"):
@@ -438,11 +434,30 @@ class EnvelopesAPI(BrowserView):
             return None
 
     def search_envelopes(self, catalog, query):
-        """Return the brains of the envelopes that the user is allowed to view."""
+        """Return the brains of the envelopes that the user is allowed to view.
+
+        The index narrows the search; it is not kept up to date everywhere
+        when the local roles of a collection change, so each envelope found
+        is checked too. Above MAX_RESULTS nothing is loaded: the caller only
+        answers that there are too many results."""
+        brains = self._indexed_envelopes(catalog, query)
+        if len(brains) > self.MAX_RESULTS:
+            return brains
+        return [brain for brain in brains if self._may_view(brain)]
+
+    @staticmethod
+    def _may_view(brain):
+        try:
+            envelope = brain.getObject()
+        except Exception:
+            return False
+        return bool(getSecurityManager().checkPermission("View", envelope))
+
+    def _indexed_envelopes(self, catalog, query):
+        """The brains that the allowedRolesAndUsers index (and on BDR the
+        registry middleware) let the user see."""
         security = self.get_security_query()
         brains = list(catalog.searchResults(**dict(query, **security)))
-        if not security:
-            return brains
         access = self.get_middleware_access(getSecurityManager().getUser())
         if access is None:
             return brains
