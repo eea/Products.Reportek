@@ -10,7 +10,9 @@ from Products.Reportek.constants import (
 )
 from Products.Reportek.config import REPORTEK_DEPLOYMENT, DEPLOYMENT_BDR
 from Products.Reportek.RepUtils import getToolByName
+from Products.Reportek.events import LocalRolesChangedEvent
 from Products.Reportek.rabbitmq import queue_msg
+from zope.event import notify
 
 
 class ManageRoles(BaseAdmin):
@@ -165,6 +167,7 @@ class ManageRoles(BaseAdmin):
             if not isinstance(revoke_roles, list):
                 revoke_roles = [revoke_roles]
             roles = set(obj.get_local_roles_for_userid(entity))
+            previous = set(roles)
             for r in revoke_roles:
                 if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR and r == REPORTER_OWNER_ROLE:
                     roles.remove("Owner")
@@ -174,6 +177,9 @@ class ManageRoles(BaseAdmin):
             if roles:
                 obj.manage_setLocalRoles(entity, list(roles))
             obj.reindexObject()
+            if previous - roles:
+                # what is inside no longer lists the user as allowed
+                notify(LocalRolesChangedEvent(obj, previous - roles))
             # Remove certain roles from transfer folders
             if sync_transfers:
                 transfer_path = "/".join(["/transfers"] + path.split("/")[1:])
@@ -186,14 +192,15 @@ class ManageRoles(BaseAdmin):
                         for r in revoke_roles
                         if r in ["ClientFG", "ClientODS", "ClientCARS", "ClientHDV"]
                     ]
-                    for role in revocable:
-                        if role in t_roles:
-                            t_roles.remove(role)
+                    for t_role in revocable:
+                        if t_role in t_roles:
+                            t_roles.remove(t_role)
                             removed = True
                     transfer.manage_delLocalRoles([entity])
                     if t_roles:
                         transfer.manage_setLocalRoles(entity, list(t_roles))
                     if removed:
+                        notify(LocalRolesChangedEvent(transfer, revocable))
                         results.append(
                             {
                                 "entity": entity,
@@ -340,8 +347,10 @@ class ManageRoles(BaseAdmin):
             colls = self.request.get(member).split(",")
             for path in colls:
                 obj = self._collection(path)
+                previous = set(obj.get_local_roles_for_userid(member) or ())
                 obj.manage_delLocalRoles([member])
                 obj.reindexObject()
+                notify(LocalRolesChangedEvent(obj, previous))
                 results.append(
                     {
                         "entity": member,

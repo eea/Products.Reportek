@@ -66,6 +66,7 @@ from zope.i18n.negotiator import normalize_lang
 from zope.interface import alsoProvides, implementer
 
 import Products
+from zope.event import notify
 from Products.Five import BrowserView
 from Products.Five.browser.pagetemplatefile import ViewPageTemplateFile
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
@@ -90,6 +91,7 @@ from Products.Reportek.RegistryManagement import (
     lookup_stats,
     prefetch_requests,
 )
+from Products.Reportek.events import LocalRolesChangedEvent
 from Products.Reportek.RepUtils import getToolByName, safe_redirect_url
 from Products.Reportek.permissions import audit_envelopes
 
@@ -1000,6 +1002,8 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                         "Owner",
                     ],
                 )
+                # what is inside no longer lists the old owner as allowed
+                notify(LocalRolesChangedEvent(obj, {"Owner"}))
 
     @zpublish(False)
     def create_subcollection(
@@ -3300,6 +3304,27 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
 
         return result
 
+    @staticmethod
+    def _sync_local_roles(local_c, local_roles):
+        """Give each entity of local_roles its roles on local_c; return the
+        ones that changed. Roles are only replaced, never all removed."""
+        roles_info = {}
+        revoked = set()
+        for entity, roles in local_roles:
+            cur_roles = local_c.get_local_roles_for_userid(entity)
+            if tuple(roles) != cur_roles:
+                # We're not removing roles from clients
+                # local_c.manage_delLocalRoles([entity])
+                if roles:
+                    roles_info[entity] = roles
+                    local_c.manage_setLocalRoles(entity, roles)
+                    revoked |= set(cur_roles or ()) - set(roles)
+                    logger.info("[SYNC] Setting roles: {} for {}".format(roles, entity))
+        if revoked:
+            # what is inside no longer lists them as allowed: once for all
+            notify(LocalRolesChangedEvent(local_c, revoked))
+        return roles_info
+
     security.declareProtected(view_management_screens, "sync_collection")
 
     def sync_collection(self):
@@ -3437,25 +3462,9 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                                     local_c.absolute_url(), col_args
                                 )
                             )
-                    roles_info = {}
-                    # Sync roles
-                    for roleinfo in metadata.get("local_roles"):
-                        entity, roles = roleinfo
-                        cur_roles = local_c.get_local_roles_for_userid(entity)
-                        if tuple(roles) != cur_roles:
-                            # We're not removing roles from clients
-                            # logger.info(
-                            #     "[SYNC] Removing roles: {} for {}".format(
-                            #         cur_roles, entity))
-                            # local_c.manage_delLocalRoles([entity])
-                            if roles:
-                                roles_info[entity] = roles
-                                local_c.manage_setLocalRoles(entity, roles)
-                                logger.info(
-                                    "[SYNC] Setting roles: {} for {}".format(
-                                        roles, entity
-                                    )
-                                )
+                    roles_info = self._sync_local_roles(
+                        local_c, metadata.get("local_roles")
+                    )
                     if roles_info:
                         result["action"] = "modified"
                         result["collection"] = local_c.absolute_url()

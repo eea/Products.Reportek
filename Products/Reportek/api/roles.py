@@ -1,6 +1,8 @@
 import json
 
 from Products.Five import BrowserView
+from Products.Reportek.events import LocalRolesChangedEvent
+from zope.event import notify
 
 from .csrf import protect
 
@@ -24,6 +26,8 @@ class RolesMGMTAPI(BrowserView):
             if roles:
                 obj.manage_setLocalRoles(user.getId(), list(roles))
             obj.reindexObject()
+            # what is inside no longer lists the user as allowed
+            notify(LocalRolesChangedEvent(obj, {"Owner"}))
 
     def manage_ownership(self):
         """Manage the Owner role for a user on a collection"""

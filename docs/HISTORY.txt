@@ -3,6 +3,11 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: BDR, revoking a role from the role management pages, the
+        registry API, the change of owner or the collection sync reindexes
+        what is inside the collection, as from the ZMI; add tests
+* fix: the role management page shows the revoked role, not the last one
+        removed from the transfers folder; add tests
 * security: a shapefile is converted with the .shx and .dbf next to it, of
         the same name but for the last extension (a.b.shp with a.b.shx), and
         only if the user may view them; add tests
