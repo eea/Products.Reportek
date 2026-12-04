@@ -226,6 +226,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
     sessionMappingTimeout = 3600
     acceptAnyProxy = False
     allowedProxyChains = ()
+    allowedServiceHosts = ()
 
     _properties = (
         {"id": "serviceUrl", "label": "Service URL", "type": "string", "mode": "w"},
@@ -330,6 +331,13 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         {
             "id": "allowedProxyChains",
             "label": "Allowed proxy chains",
+            "type": "lines",
+            "mode": "w",
+        },
+        {
+            "id": "allowedServiceHosts",
+            "label": "Allowed service hosts, without the default port (when "
+            "Service URL is empty)",
             "type": "lines",
             "mode": "w",
         },
@@ -692,7 +700,25 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             LOG.warning("CAS proxy ticket validation failed", exc_info=True)
             return False, None
 
+    def _checkServiceHost(self, service):
+        """When the service is taken from the request (no serviceUrl), a ticket
+        is checked only for a service on one of the hosts of
+        allowedServiceHosts, when it has any: the request could name another
+        host. The hosts are compared as written in URLs, without the default
+        port (bdr.eionet.europa.eu, localhost:8080)."""
+        if self.serviceUrl:
+            return
+        hosts = {
+            h.strip().lower() for h in (self.allowedServiceHosts or ()) if h.strip()
+        }
+        if not hosts:
+            return
+        host = (urlparse(service or "").netloc or "").lower()
+        if host not in hosts:
+            raise ValueError("CAS service on a host that is not allowed: %r" % host)
+
     def validateServiceTicket(self, service, ticket, proxy=False):
+        self._checkServiceHost(service)
         client = self._cas_client(service=service, validation=True)
         if proxy:
             client.url_suffix = "proxyValidate"
