@@ -681,8 +681,13 @@ class EnvelopeMetadataTest(BaseUnitTest):
     def test_inline_xml_document(self):
         upload_file = create_upload_file('<foo title="bar"/>', "baz.xml")
         add_document(self.envelope, upload_file)
+        # a user who may view the file
+        security = Mock()
+        security.checkPermission.return_value = True
 
-        with patch.object(self.envelope, "canViewContent"):
+        with patch.object(self.envelope, "canViewContent"), patch(
+            "Products.Reportek.XMLMetadata.getSecurityManager", return_value=security
+        ):
             envelope_el = get_xml_metadata(self.envelope, inline="true")
 
         xml_instance_list = envelope_el.xpath("//instance")
@@ -694,6 +699,22 @@ class EnvelopeMetadataTest(BaseUnitTest):
 
         self.assertEqual(xml_instance[0].tag, "foo")
         self.assertEqual(xml_instance[0].attrib["title"], "bar")
+
+    def test_a_file_the_user_may_not_view_is_not_inlined(self):
+        upload_file = create_upload_file('<secret value="42"/>', "restricted.xml")
+        add_document(self.envelope, upload_file)
+        security = Mock()
+        security.checkPermission.return_value = False
+
+        with patch.object(self.envelope, "canViewContent"), patch(
+            "Products.Reportek.XMLMetadata.getSecurityManager", return_value=security
+        ):
+            envelope_el = get_xml_metadata(self.envelope, inline="true")
+
+        self.assertEqual(envelope_el.xpath("//instance"), [])
+        self.assertEqual(envelope_el.xpath("//secret"), [])
+        [xml_file] = envelope_el.xpath("//file")
+        self.assertEqual(xml_file.attrib["name"], "restricted.xml")
 
 
 class EnvelopeCustomDataflowsXmlTest(BaseUnitTest):

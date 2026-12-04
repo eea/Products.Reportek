@@ -26,6 +26,13 @@ from Products.Reportek.constants import (
 from Products.Reportek.RepUtils import getToolByName
 from Products.Reportek.vocabularies import REPORTING_PERIOD_DESCRIPTION as rpd
 
+
+def can_view(obj):
+    """Whether the user may view obj: a restricted document or feedback of an
+    envelope they view is not for them."""
+    return bool(getSecurityManager().checkPermission("View", obj))
+
+
 logger = logging.getLogger("Reportek")
 
 
@@ -200,6 +207,8 @@ class EnvelopesAPI(BrowserView):
             envelope = self.context.restrictedTraverse(env_path, None)
             if envelope:
                 for doc in envelope.objectValues("Report Document"):
+                    if not can_view(doc):
+                        continue
                     archived_files = []
                     try:
                         zipfiles = envelope.getZipInfo(doc)
@@ -238,6 +247,8 @@ class EnvelopesAPI(BrowserView):
             envelope = self.context.restrictedTraverse(env_path, None)
             if envelope:
                 for fb in envelope.objectValues(METATYPE_FEEDBACK):
+                    if not can_view(fb):
+                        continue
                     fb_properties = {
                         "url": fb.absolute_url(0),
                         "title": fb.title,
@@ -256,6 +267,7 @@ class EnvelopesAPI(BrowserView):
                                 "contentType": getattr(o, "content_type", None),
                             }
                             for o in fb.objectValues(["File", "File (Blob)"])
+                            if can_view(o)
                         ],
                     }
 

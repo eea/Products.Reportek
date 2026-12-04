@@ -3,6 +3,9 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the envelopes API lists only the files, feedbacks and attachments
+        the user may view, and the XML of an envelope includes the content
+        only of the files the user may view; add tests
 * security: hyperlinks and referrals link only to web, FTP and mail
         addresses or pages of the site; add tests
 * fix: the RDF of an envelope lists its hyperlinks again, with their address
