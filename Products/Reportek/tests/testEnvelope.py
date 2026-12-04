@@ -1169,6 +1169,7 @@ class EnvelopeRdfTestCase(BaseTest, ConfigureReportek):
         self.feed.postingdate = postingdate
         self.feed2.postingdate = postingdate
         self.link = add_hyperlink(self.envelope, "hyper/link")
+        self.link.upload_time = Mock(return_value=DateTime("2014/05/02 09:58:43 UTC"))
         self.envelope._content_registry_ping = Mock()
 
     def test_subobjectsForContentRegistry(self):

@@ -8,7 +8,7 @@
         <h1 tal:content="here/title_or_id" />
         <p tal:condition="here/referral_url">
           <tal:block i18n:translate="">The data you are looking for are not stored on this system. Please continue your search on </tal:block>
-          <a tal:attributes="href here/referral_url" tal:content="here/referral_url" />.
+          <a tal:attributes="href here/safe_referral_url" tal:content="here/referral_url" />.
         </p>
         <table>
         <tbody>
@@ -39,7 +39,7 @@
           </tr>
           <tr tal:condition="here/referral_url">
             <th valign="top" i18n:translate="">Referral</th>
-            <td><a tal:attributes="href here/referral_url" tal:content="here/referral_url" /></td>
+            <td><a tal:attributes="href here/safe_referral_url" tal:content="here/referral_url" /></td>
           </tr>
         </tbody>
         </table>

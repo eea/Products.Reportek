@@ -2084,7 +2084,9 @@ class Envelope(
                         xmlChunk = []
                 elif metatype == HYPERLINK_META_TYPE:
                     try:
-                        xmlChunk.append('<File rdf:about="%s">' % o.hyperlinkurl())
+                        xmlChunk.append(
+                            '<File rdf:about="%s">' % RepUtils.xmlEncode(o.hyperlinkurl)
+                        )
                         xmlChunk.append(
                             "<rdfs:label>%s</rdfs:label>"
                             % RepUtils.xmlEncode(o.title_or_id())

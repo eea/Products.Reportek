@@ -41,7 +41,7 @@ from gzip import GzipFile
 from io import IOBase
 from pathlib import Path
 
-from zExceptions import Forbidden
+from zExceptions import BadRequest, Forbidden
 from AccessControl.ImplPython import rolesForPermissionOn
 from AccessControl.SecurityInfo import ModuleSecurityInfo
 from AccessControl.SecurityManagement import (
@@ -577,6 +577,33 @@ def check_file_edit(obj, action):
     check = getattr(parent, "_check_file_edit", None)
     if check is not None:
         check(action)
+
+
+LINK_SCHEMES = ("http", "https", "ftp", "ftps", "mailto")
+_SCHEME = re.compile(r"^([a-z][a-z0-9+.\-]*):")
+
+
+def is_safe_link_url(url):
+    """Whether a link that a user gives may be shown as a link: a relative
+    URL or one with a scheme of LINK_SCHEMES (not javascript:, data: ...)."""
+    if not isinstance(url, str):
+        return False
+    # browsers ignore these when they read the scheme
+    bare = "".join(c for c in url if ord(c) > 32 and ord(c) != 127).lower()
+    match = _SCHEME.match(bare)
+    if match is None:
+        # no scheme: relative, unless a ':' before any '/', '?' or '#'
+        return ":" not in re.split(r"[/?#]", bare, maxsplit=1)[0]
+    return match.group(1) in LINK_SCHEMES
+
+
+def check_link_url(url):
+    """Refuse a link URL that is not is_safe_link_url (an empty one is kept)."""
+    if url and not is_safe_link_url(url):
+        raise BadRequest(
+            "The link must start with http://, https://, ftp:// or mailto:"
+        )
+    return url
 
 
 def http_response_with_file(
