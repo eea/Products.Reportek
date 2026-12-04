@@ -40,6 +40,7 @@ from Acquisition import aq_base, aq_inner, aq_parent
 from ZPublisher import zpublish
 from DateTime import DateTime
 from OFS.Folder import Folder
+from zope.globalrequest import getRequest
 from zope.interface import alsoProvides
 from ZPublisher.BaseRequest import BaseRequest
 
@@ -549,6 +550,64 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             getattr(published, "__self__", None)
         ) is aq_base(self)
 
+    def _in_published_request(self):
+        """Whether the code runs for a request that the publisher serves (a
+        user, an application or a service calling a URL), not in a script."""
+        request = getattr(self, "REQUEST", None)
+        if not isinstance(request, BaseRequest):
+            # reached without the request in the acquisition chain
+            request = getRequest()
+        if not isinstance(request, BaseRequest):
+            return False
+        return request.get("PUBLISHED") is not None
+
+    def _is_qa_service_account(self):
+        """Whether the user is one of ReportekEngine.qa_service_accounts."""
+        engine = getattr(self, ENGINE_ID, None)
+        accounts = set(getattr(engine, "qa_service_accounts", ()) or ())
+        user = getSecurityManager().getUser()
+        return bool(accounts & {user.getId(), user.getUserName()})
+
+    def _is_manual_step(self, workitem_id):
+        """Whether the workitem's activity is one a user works on: standard,
+        started by hand, not a subflow."""
+        activity = self.getActivity(workitem_id)
+        return (
+            activity is not None
+            and activity.kind == "standard"
+            and not activity.start_mode
+            and not activity.isSubflow()
+        )
+
+    def _check_step_kind(self, workitem, action, expected, is_expected):
+        """For an action published directly that only makes sense on one kind
+        of step (a dummy one, an automatic one): refuse it on other steps,
+        managers apart. Logs or refuses as ReportekEngine.workflow_role_check
+        says."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_LOG)
+        if mode == WORKFLOW_ROLE_CHECK_OFF or is_expected:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        if "Manager" in user.getRolesInContext(self) or (
+            security_manager.checkPermission(manage_openflow, self)
+        ):
+            return
+        logger.warning(
+            "Workflow step check (%s): refused (not %s) %s on %s workitem %s "
+            "(%s) by %s",
+            mode,
+            expected,
+            action,
+            self.absolute_url(1),
+            workitem.getId(),
+            workitem.activity_id,
+            user.getUserName(),
+        )
+        if mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("This step is not %s." % expected)
+
     def _current_user_name(self):
         return getSecurityManager().getUser().getUserName()
 
@@ -571,14 +630,17 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         actor_given=False,
         managers_only=False,
         assignee_may=False,
+        assignee_only=False,
     ):
         """For a user acting on the workflow directly: whether they hold one
         of the pull or push roles of the workitem's activity here, or for the
         administrative actions (``managers_only``) whether they manage the
         workflow; managers always may. With ``assignee_may`` the user the
         workitem is assigned to may too, as the envelope's operations offer
-        it to them. Depending on ReportekEngine.workflow_role_check it does
-        nothing, logs, or also refuses."""
+        it to them. With ``assignee_only`` a workitem assigned to another
+        user is refused, as the envelope's operations offer it only to the
+        user it is assigned to. Depending on ReportekEngine.workflow_role_check
+        it does nothing, logs, or also refuses."""
         engine = getattr(self, ENGINE_ID, None)
         mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_LOG)
         if mode == WORKFLOW_ROLE_CHECK_OFF:
@@ -606,6 +668,14 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             verdict = "allowed"
         else:
             verdict = "refused"
+        if (
+            assignee_only
+            and verdict in ("allowed", "allowed (step without roles)")
+            and workitem is not None
+            and workitem.actor
+            and workitem.actor != user.getUserName()
+        ):
+            verdict = "refused (assigned to another user)"
         refused = verdict.startswith("refused")
         logger.log(
             logging.WARNING if refused else logging.INFO,
@@ -712,7 +782,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                 alsoProvides(REQUEST, plone.protect.interfaces.IDisableCSRFProtection)
         workitem = getattr(self, str(workitem_id))
         if self._requested_directly(REQUEST, "inactivateWorkitem"):
-            self._check_workitem_roles(workitem, "inactivate", assignee_may=True)
+            self._check_workitem_roles(
+                workitem, "inactivate", assignee_may=True, assignee_only=True
+            )
         actor = ""  # We don't need any actor name
         if (
             self.isActiveOrRunning()
@@ -791,18 +863,31 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                 workitem,
                 "complete",
                 actor_given=bool(actor or REQUEST.form.get("actor")),
+                assignee_only=True,
             )
             l_actor = self._current_user_name()
-        elif actor and isinstance(actor, str):
-            # code names the actor, e.g. openflow_engine for applications
-            l_actor = actor
-        elif REQUEST is not None and REQUEST.other.get("actor"):
-            # set by code with REQUEST.set("actor", ...), never from a form
-            l_actor = REQUEST.other["actor"]
-        elif REQUEST is not None:
-            l_actor = REQUEST.AUTHENTICATED_USER.getUserName()
         else:
-            l_actor = "openflow_engine"
+            if (
+                self._in_published_request()
+                and self._is_manual_step(workitem_id)
+                and not self._is_qa_service_account()
+            ):
+                # another published action completes a step of a user: the
+                # same rule as when the user completes it (applications,
+                # dummy steps); the QA services deliver results for any step
+                self._check_workitem_roles(
+                    workitem, "complete (through another action)", assignee_only=True
+                )
+            if actor and isinstance(actor, str):
+                # code names the actor, e.g. openflow_engine for applications
+                l_actor = actor
+            elif REQUEST is not None and REQUEST.other.get("actor"):
+                # set by code with REQUEST.set("actor", ...), never from a form
+                l_actor = REQUEST.other["actor"]
+            elif REQUEST is not None:
+                l_actor = REQUEST.AUTHENTICATED_USER.getUserName()
+            else:
+                l_actor = "openflow_engine"
         activity = self.getActivity(workitem_id)
         process = self.unrestrictedTraverse(self.process_path)
         if self.isActiveOrRunning():
@@ -1228,8 +1313,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
     def manageDummyActivity(self, workitem_id):
         """ """
         if self._requested_directly(None, "manageDummyActivity"):
-            self._check_workitem_roles(
-                getattr(self, str(workitem_id)), "run dummy activity"
+            workitem = getattr(self, str(workitem_id))
+            self._check_workitem_roles(workitem, "run dummy activity")
+            self._check_step_kind(
+                workitem,
+                "run dummy activity",
+                "a dummy step",
+                self.getActivity(workitem_id).isDummy(),
             )
         self.activateWorkitem(workitem_id, "openflow_engine")
         self.completeWorkitem(workitem_id)
@@ -1241,8 +1331,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
     def startAutomaticApplication(self, workitem_id, REQUEST=None):
         """ """
         if self._requested_directly(REQUEST, "startAutomaticApplication"):
-            self._check_workitem_roles(
-                getattr(self, str(workitem_id)), "run automatic application"
+            workitem = getattr(self, str(workitem_id))
+            self._check_workitem_roles(workitem, "run automatic application")
+            self._check_step_kind(
+                workitem,
+                "run automatic application",
+                "an automatic step",
+                bool(self.getActivity(workitem_id).isAutoStart()),
             )
         application_url = self.getApplicationUrl(workitem_id)
         activity_obj = self.getActivity(workitem_id)

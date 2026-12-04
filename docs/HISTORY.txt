@@ -3,6 +3,10 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: a step assigned to a user is completed or deactivated by that
+        user (or a manager), as the envelope's operations offer it, whichever
+        action completes it; dummy and automatic steps are run only as such;
+        add tests
 * security: virus scan of uploads: CLAMAV_FAIL_MODE for files that could
         not be scanned, scan feedback attachments, answer refused uploads
         with 400; add tests

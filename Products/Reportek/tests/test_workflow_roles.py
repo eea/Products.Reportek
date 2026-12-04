@@ -185,7 +185,11 @@ class WorkflowRolesTest(WorkflowTestBase):
         # an application or remote service acting, not the user directly
         self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
         self.request.set("PUBLISHED", self.env.triggerApplication)
-        with patch(LOGGER) as logger:
+        # applications run automatic steps (see test_workflow_assignee for
+        # the steps users work on)
+        with patch(LOGGER) as logger, patch.object(
+            aq_base(self.env).__class__, "_is_manual_step", return_value=False
+        ):
             self.env.activateWorkitem(self.wi.id, "openflow_engine")
             self.env.completeWorkitem(
                 self.wi.id, actor="openflow_engine", REQUEST=self.request
@@ -360,10 +364,13 @@ class WorkflowRolesPublishedTest(PublishedTestBase):
         self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
         self.assertRefusedByTheCheck("startAutomaticApplication")
         self.assertEqual(self.wi.status, "inactive")
+        # with the step role, still only on the kind of step they run: the
+        # step here is one a user works on
         self.set_user_roles(["Member", "Reporter"])
         with patch(LOGGER):
-            self.publish_action("manageDummyActivity")
-        self.assertEqual(self.wi.status, "complete")
+            with self.assertRaises(Unauthorized):
+                self.publish_action("manageDummyActivity")
+        self.assertEqual(self.wi.status, "inactive")
 
     def test_administrative_actions_are_for_managers(self):
         self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
@@ -432,9 +439,7 @@ class QAServiceAccountTest(PublishedTestBase):
             aq_base(self.env).__class__, "getApplicationUrl", return_value="/qa_app"
         ), patch.object(
             app_class, "get_act_metadata", return_value=metadata
-        ), patch.object(
-            app_class, "update_act_metadata"
-        ), patch.object(
+        ), patch.object(app_class, "update_act_metadata"), patch.object(
             app_class, "handle_result", self.handle_result
         ):
             return self.publish_action(name, **query)
