@@ -3,6 +3,7 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* fix: BDR, importing stocks answers with JSON; add tests
 * security: BDR, the changes made from the registry pages (locking down or
         unlocking the old collection of a company, unverifying, approving or
         updating a company, the notification emails, importing stocks) are made

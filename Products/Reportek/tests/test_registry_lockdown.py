@@ -2,10 +2,12 @@
 unverifying it, the notification emails, importing stocks...): only a form of
 the site, posted with its token, makes them."""
 
+import json
 from unittest.mock import Mock
 
 from zExceptions import Forbidden
 
+from Products.Reportek.constants import CONTENT_TYPE_JSON
 from Products.Reportek.views.satellite_registry_management import (
     SatelliteRegistryManagement,
 )
@@ -152,7 +154,29 @@ class RegistryFormsTest(CSRFTestBase):
         request.file = Mock(filename="stocks.json", read=Mock(return_value=b"[]"))
         self.api.baseUrl = "http://registry"
         self.api.do_api_request.return_value.json.return_value = {"imported": 0}
-        self.assertEqual(self.view(request).stock_export(), {"imported": 0})
+        self.assertEqual(
+            json.loads(self.view(request).stock_export()), {"imported": 0}
+        )
         self.assertEqual(
             self.api.do_api_request.call_args[0][0], "http://registry/stocks/import"
         )
+        self.assertEqual(request.RESPONSE.getHeader("Content-Type"), CONTENT_TYPE_JSON)
+        self.assertEqual(request.RESPONSE.getStatus(), 200)
+
+    def test_a_stocks_import_the_registry_refuses(self):
+        not_json = Mock(**{"json.side_effect": ValueError("not JSON")})
+        for answer in (None, not_json):
+            with self.subTest(answer=answer):
+                form = {"_authenticator": self.token()}
+                request = self.request("POST", auth=None, form=form)
+                request.file = Mock(filename="s.json", read=Mock(return_value=b"x"))
+                self.api.baseUrl = "http://registry"
+                self.api.do_api_request.return_value = answer
+                result = json.loads(self.view(request).stock_export())
+                self.assertEqual(
+                    result, {"error": "The registry did not import the file."}
+                )
+                self.assertEqual(request.RESPONSE.getStatus(), 502)
+                self.assertEqual(
+                    request.RESPONSE.getHeader("Content-Type"), CONTENT_TYPE_JSON
+                )

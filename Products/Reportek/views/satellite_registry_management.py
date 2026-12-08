@@ -429,8 +429,16 @@ class SatelliteRegistryManagement(BaseAdmin):
             files={"file": (filename, self.request.file.read())},
             headers={"Authorization": api.token},
         )
-        if response:
-            return response.json()
+        try:
+            answer = response.json() if response else None
+        except ValueError:
+            answer = None
+        if answer is None:
+            # not reached, refused, or not a JSON answer
+            self.request.response.setStatus(502)
+            answer = {"error": "The registry did not import the file."}
+        self.request.response.setHeader("Content-Type", CONTENT_TYPE_JSON)
+        return json.dumps(answer, indent=2)
 
     def get_companies_json(self):
         api = self.get_api()
