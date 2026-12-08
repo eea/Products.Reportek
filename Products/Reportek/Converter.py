@@ -18,6 +18,7 @@
 # Contributor(s):
 # Cornel Nitu, Eau de Web
 
+import html
 import re
 from copy import deepcopy
 
@@ -255,9 +256,11 @@ class RemoteConverter(Converter):
             if isinstance(error, requests.HTTPError):
                 message = result.text
             else:
-                l_tmp = str.maketrans("<>", "  ")
-                message = str(error).translate(l_tmp)
-            message.replace(r"\n", "<br />")
+                message = str(error)
+            # shown as text, its lines as lines
+            message = html.escape(message)
+            for newline in ("\r\n", "\n", r"\n"):
+                message = message.replace(newline, "<br />")
             self.REQUEST.SESSION.set(
                 "note_text",
                 (

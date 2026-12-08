@@ -313,6 +313,9 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
     # linked to it
     QA_application = ""
     qa_httpres = False
+    # whether runQAScript may return the output of a QA script itself
+    # (return_inline), not the page of its result
+    qa_return_inline = False
     # whether users acting on workflow steps directly must hold the step's
     # roles: off, log (only report who would be refused) or enforce, the
     # default (an engine keeps the value saved on its properties page)
@@ -738,6 +741,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         )
         self.QA_application = self.REQUEST.get("QA_application", self.QA_application)
         self.qa_httpres = bool(self.REQUEST.get("qa_httpres", False))
+        self.qa_return_inline = bool(self.REQUEST.get("qa_return_inline", False))
         role_check = self.REQUEST.get("workflow_role_check", self.workflow_role_check)
         if role_check in constants.WORKFLOW_ROLE_CHECK_MODES:
             self.workflow_role_check = role_check

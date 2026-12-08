@@ -45,6 +45,11 @@
                 <input type="checkbox" name="qa_httpres" id="qa_httpres" tal:attributes="checked here/qa_httpres|nothing" size="5" /><br />
                 Check this to force sending resource URL's with http to QA service
             </p>
+            <p class="form-help" i18n:translate="">
+                <strong><label for="qa_return_inline" i18n:translate="">Allow the output of a QA script to be returned inline</label></strong>
+                <input type="checkbox" name="qa_return_inline" id="qa_return_inline" tal:attributes="checked here/qa_return_inline|nothing" /><br />
+                Check this to let runQAScript return the output of a QA script itself (return_inline), for the scripts and tools that embed it, instead of the page of its result. Opened in a browser, the output is shown in a sandbox.
+            </p>
         </fieldset>
         <fieldset>
             <legend i18n:translate="">Workflow</legend>

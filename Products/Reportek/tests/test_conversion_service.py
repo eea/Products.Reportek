@@ -340,6 +340,26 @@ class ConversionServiceTest(BaseUnitTest):
         self.assertIn("converter failed", notes["note_text"])
 
     @patch("Products.Reportek.Converter.requests")
+    def test_remote_conversion_http_error_is_shown_as_text(self, mock_requests):
+        from requests import HTTPError
+
+        conv, file_obj, mock_resp, request = self._remote_convert(
+            mock_requests, {}, [], error=HTTPError("boom")
+        )
+        mock_requests.HTTPError = HTTPError
+        # the error page of a converter, which may show parts of the file
+        mock_resp.text = '<h1>Error</h1>\n<img src="x" onerror="alert(1)">'
+        request.__getitem__ = Mock(return_value="/referer")
+        conv.convert(file_obj)
+        notes = dict(c[0] for c in request.SESSION.set.call_args_list)
+        message = notes["note_text"].split("error:<br /><br />", 1)[1]
+        self.assertEqual(
+            message,
+            "&lt;h1&gt;Error&lt;/h1&gt;<br />&lt;img src=&quot;x&quot; "
+            "onerror=&quot;alert(1)&quot;&gt;",
+        )
+
+    @patch("Products.Reportek.Converter.requests")
     def test_remote_conversion_connection_error(self, mock_requests):
         from requests import ConnectionError, HTTPError
 

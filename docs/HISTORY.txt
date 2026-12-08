@@ -3,6 +3,10 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the output of the QA scripts run from an envelope is shown on
+        the result page in a frame, as a page of its own; returning that
+        output itself (return_inline) is an option of ReportekEngine, off by
+        default; the errors of the converters are shown as text; add tests
 * security: the HTML of a feedback (the output of the QA services) and of
         its HTML attachments is shown on its page in a frame, as a page of
         its own; add tests

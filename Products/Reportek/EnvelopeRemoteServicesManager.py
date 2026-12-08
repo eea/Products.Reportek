@@ -30,6 +30,7 @@ remote systems (GDEM, UNS, etc.)
 import html
 import logging
 import re
+import secrets
 
 import plone.protect.interfaces
 import transaction
@@ -37,6 +38,7 @@ from AccessControl import ClassSecurityInfo, Unauthorized
 
 # Zope imports
 from AccessControl.class_init import InitializeClass
+from zExceptions import NotFound
 from zope.interface import alsoProvides
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
@@ -44,6 +46,7 @@ from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 # Product specific imports
 from Products.Reportek import RepUtils
 from Products.Reportek.constants import (
+    ENGINE_ID,
     CONTENT_TYPE_HTML,
     CONTENT_TYPE_XML,
     METATYPE_DOCUMENT,
@@ -54,6 +57,11 @@ from Products.Reportek.exceptions import EnvelopeReleasedException
 from Products.Reportek.permissions import change_envelopes
 
 logger = logging.getLogger("Reportek")
+
+# the output of the QA scripts a user last ran, in the session of the user,
+# until the frame of the page that shows it loads it (as note_text):
+# (token, content type, output)
+QA_RESULT_KEY = "reportek_qa_result"
 
 
 class EnvelopeRemoteServicesManager:
@@ -175,6 +183,48 @@ class EnvelopeRemoteServicesManager:
     security.declareProtected("View", "note")
     note = PageTemplateFile("zpt/envelope/note", globals())
 
+    @staticmethod
+    def _is_published(REQUEST, name):
+        """Whether the method name is the one the request publishes, not one
+        a page calls."""
+        return getattr(REQUEST.get("PUBLISHED", None), "__name__", None) == name
+
+    def _qa_result_frame(self, REQUEST, content_type, output):
+        """Keep the output of the QA scripts the user ran in the session of
+        the user, in place of the one before, and return the frame that shows
+        it (qa_result)."""
+        token = secrets.token_urlsafe(16)
+        REQUEST.SESSION.set(
+            QA_RESULT_KEY, (token, content_type or CONTENT_TYPE_HTML, output)
+        )
+        return RepUtils.framed_page_frame(
+            self,
+            "%s/qa_result?token=%s" % (self.absolute_url(), token),
+            title="QA result",
+        )
+
+    security.declareProtected("View", "qa_result")
+
+    def qa_result(self, token="", REQUEST=None):
+        """The output of QA scripts the user ran, as the page the frame of
+        the page of their result shows."""
+        kept = REQUEST.SESSION.get(QA_RESULT_KEY, None)
+        if not kept or not secrets.compare_digest(str(token), kept[0]):
+            raise NotFound("This QA result has expired, run the QA again.")
+        # shown once, as the page of the result
+        REQUEST.SESSION.set(QA_RESULT_KEY, None)
+        _, content_type, output = kept
+        response = REQUEST.RESPONSE
+        if content_type.startswith(CONTENT_TYPE_HTML):
+            start, end = RepUtils.framed_page(self, self.absolute_url() + "/")
+            RepUtils.set_framed_page_headers(response)
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", "replace")
+            return start + output + end
+        response.setHeader("Content-Type", content_type)
+        RepUtils.set_file_security_headers(response, content_type)
+        return output
+
     security.declareProtected("View", "runQAScript")
 
     def runQAScript(self, p_file_url, p_script_id, REQUEST, return_inline=0):
@@ -184,6 +234,11 @@ class EnvelopeRemoteServicesManager:
         displayed in a temporary page or, in case 'return_inline' is not
         false, the result is a string
         """
+        # only when the engine allows it (qa_return_inline), ignored if not
+        engine = getattr(self, ENGINE_ID, None)
+        return_inline = return_inline not in (0, "0", "", None, False) and bool(
+            getattr(engine, "qa_return_inline", False)
+        )
         l_qa_app = qa.get_qa_application(self)
         if not l_qa_app:
             if return_inline:
@@ -208,8 +263,15 @@ class EnvelopeRemoteServicesManager:
                 REQUEST.RESPONSE.redirect("note")
             else:
                 if return_inline:
+                    if self._is_published(REQUEST, "runQAScript"):
+                        # the output, on a page of its own
+                        content_type = l_tmp[0] or CONTENT_TYPE_HTML
+                        REQUEST.RESPONSE.setHeader("Content-Type", content_type)
+                        RepUtils.set_file_security_headers(
+                            REQUEST.RESPONSE, content_type
+                        )
                     return l_tmp[1].data
-                REQUEST.SESSION.set("note_content_type", l_tmp[0])
+                REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
                 if l_file_id != "xml":
                     REQUEST.SESSION.set(
                         "note_title", "QA result for file %s" % l_file_id
@@ -224,7 +286,10 @@ class EnvelopeRemoteServicesManager:
                     """option within your browser to save the """
                     """validation results.""",
                 )
-                REQUEST.SESSION.set("note_text", l_tmp[1].data)
+                REQUEST.SESSION.set(
+                    "note_text",
+                    self._qa_result_frame(REQUEST, l_tmp[0], l_tmp[1].data),
+                )
                 REQUEST.RESPONSE.redirect("note")
         except Unauthorized:
             raise
@@ -293,7 +358,10 @@ class EnvelopeRemoteServicesManager:
                  Please use the "<em>File >> Save As</em>" option within\
                   your browser to save the validation results.',
             )
-            REQUEST.SESSION.set("note_text", " ".join(l_res))
+            REQUEST.SESSION.set(
+                "note_text",
+                self._qa_result_frame(REQUEST, CONTENT_TYPE_HTML, " ".join(l_res)),
+            )
             REQUEST.RESPONSE.redirect("note")
 
         except Unauthorized:

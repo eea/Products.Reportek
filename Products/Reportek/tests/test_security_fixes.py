@@ -284,7 +284,10 @@ class QANoteTextTest(QATestBase):
     def setUp(self):
         super().setUp()
         self.session = {}
-        self.request = Mock(SESSION=Mock(set=self.session.__setitem__), RESPONSE=Mock())
+        self.request = Mock(
+            SESSION=Mock(set=self.session.__setitem__, get=self.session.get),
+            RESPONSE=Mock(),
+        )
 
     def test_file_ids_from_the_request_are_escaped(self):
         self.request.form = {"x/<svg onload=alert(1)>": "42"}
@@ -293,11 +296,13 @@ class QANoteTextTest(QATestBase):
             qa, "run_qa_script", return_value=("x", result)
         ):
             self.envelope.runQAScripts(self.request)
-        note = self.session["note_text"]
-        self.assertIn("&lt;svg onload=alert(1)&gt;", note)
-        self.assertNotIn("<svg", note)
-        # the QA service's own HTML is shown as it is
-        self.assertIn("<p>report</p>", note)
+        # the QA service's own HTML is kept as it is, for the frame of the
+        # page (test_qa_result_frame)
+        _, _, output = self.session["reportek_qa_result"]
+        self.assertIn("&lt;svg onload=alert(1)&gt;", output)
+        self.assertNotIn("<svg", output)
+        self.assertIn("<p>report</p>", output)
+        self.assertNotIn("<p>report</p>", self.session["note_text"])
 
     def test_nothing_runs_without_a_qa_application(self):
         self.request.form = {"data.xml": "42"}
