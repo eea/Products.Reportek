@@ -278,6 +278,19 @@ _XMLNS_DECLARATION = re.compile(
 _DATA_ATTRIBUTE = re.compile(_NOT_IN_A_NAME + r"data-(?:tal|metal|i18n|meta)-", re.I)
 # processing instructions other than <?xml ...>, such as <?python ... ?>
 _PROCESSING_INSTRUCTION = re.compile(r"<\?(?!xml)", re.I)
+# QA scripts declare the i18n prefix with the namespace of ZCML, which the
+# template engine does not know: it would leave their messages untranslated.
+# Undeclared, the prefix is the engine's own i18n.
+_ZCML_I18N_DECLARATION = re.compile(
+    r"""\s+xmlns:i18n\s*=\s*(["'])\s*https?://namespaces\.zope\.org/i18n/?\s*\1""",
+    re.I,
+)
+
+
+def with_i18n_messages(html):
+    """html with its i18n messages for the template engine: without the ZCML
+    namespace some QA scripts declare the i18n prefix with."""
+    return _ZCML_I18N_DECLARATION.sub("", html)
 
 
 def is_safe_to_compile(html):
@@ -642,10 +655,11 @@ class ReportFeedback(
 
     def renderFeedbacktext(self):
         feedbacktext = ensure_text(self.feedbacktext)
-        if not is_safe_to_compile(feedbacktext):
+        source = with_i18n_messages(feedbacktext)
+        if not is_safe_to_compile(source):
             return feedbacktext
         pt = ZopePageTemplate(self.id + "_tmp")
-        pt.write(feedbacktext)
+        pt.write(source)
         try:
             result = pt.__of__(self)()
         except Exception:

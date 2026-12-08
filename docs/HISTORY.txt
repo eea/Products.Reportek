@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* fix: BDR, the messages of QA feedback that declares the i18n prefix with
+        the ZCML namespace are translated again; add tests
 * security: releasing or unreleasing an envelope is refused while it is
         frozen, as the other changes to it; add tests
 * security: BDR, after a CAS login the browser is sent to the page without

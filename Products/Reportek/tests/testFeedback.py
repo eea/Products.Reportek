@@ -162,9 +162,47 @@ class FeedbackTestCase(BaseTest, ConfigureReportek):
             "<script>function toggle(divName, linkName) { return 1; }</script>"
             "<a href=\"javascript:toggle('d1', 'l1')\">show</a></div>"
         )
-        self.assertIn('<p i18n:translate="">Check passed</p>', rendered)
+        # its messages are translated, as without the declaration
+        self.assertNotIn("i18n:", rendered)
+        self.assertNotIn("namespaces.zope.org", rendered)
+        self.assertIn("<p>Check passed</p>", rendered)
+        self.assertIn("Found <span>3</span> errors", rendered)
+        # and its scripts kept
         self.assertIn("function toggle(divName, linkName)", rendered)
         self.assertIn("javascript:toggle('d1', 'l1')", rendered)
+
+    def test_the_zcml_declaration_opens_no_template_code(self):
+        self.create_feedback()
+        for text in (
+            '<div xmlns:i18n="http://namespaces.zope.org/i18n">'
+            '<p tal:content="python: 6*7">a</p></div>',
+            '<div xmlns:i18n="http://namespaces.zope.org/i18n">'
+            '<p i18n:attributes="title python: 6*7" title="t">a</p></div>',
+            '<div xmlns:i18n="http://namespaces.zope.org/i18n" '
+            'xmlns:z="http://xml.zope.org/namespaces/tal">'
+            '<p z:content="python: 6*7">a</p></div>',
+        ):
+            self.feedback.feedbacktext = text
+            rendered = self.feedback.renderFeedbacktext()
+            self.assertNotIn("42", rendered)
+            # not compiled: shown as it is stored
+            self.assertEqual(rendered, text)
+
+    def test_only_the_zcml_i18n_declaration_goes(self):
+        from Products.Reportek.Feedback import with_i18n_messages
+
+        self.assertEqual(
+            with_i18n_messages(
+                "<div xmlns:i18n='HTTP://namespaces.zope.org/i18n/' class='x'>"
+            ),
+            "<div class='x'>",
+        )
+        for text in (
+            '<div xmlns:i18n="http://example.org/i18n">',
+            '<div xmlns="http://namespaces.zope.org/i18n">',
+            '<div xmlns:other="http://namespaces.zope.org/i18n">',
+        ):
+            self.assertEqual(with_i18n_messages(text), text)
 
     def test_render_feedbacktext_still_processes_i18n(self):
         rendered = self.render(
