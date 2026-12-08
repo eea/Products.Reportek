@@ -3,6 +3,9 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: send stored files with headers that say how browsers may show
+        them; the proxies in front must add the Content-Security-Policy of
+        the site, not replace the one of a response; add tests
 * security: BDR, the CAS plugin can be given the hosts its service may be on
         when it is taken from the request (allowedServiceHosts, used when
         Service URL is empty); set it on upgrade; add tests

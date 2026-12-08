@@ -606,6 +606,99 @@ def check_link_url(url):
     return url
 
 
+# A stored file is shown by the browser as the uploader made it. One that the
+# browser could show as a page gets a sandbox, so that nothing in it acts as
+# the site with the session of the user who opens it:
+# - an XML document keeps the origin of the site, so that its same-site XSL
+#   stylesheet still loads, but nothing in it runs (no scripts, no forms) and
+#   it loads nothing from other sites: a stylesheet can read other XML of the
+#   site with the session of the user (XSLT document()) and must not be able
+#   to send it elsewhere;
+# - any other page (HTML, SVG, a type that is not one of PLAIN_CONTENT_TYPES)
+#   may run its scripts, its forms and its popups, as if on a site of its own.
+XML_DOCUMENT_POLICY = (
+    "sandbox allow-same-origin; default-src 'self';"
+    " style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    " object-src 'none'; base-uri 'none'"
+)
+ISOLATED_PAGE_POLICY = (
+    "sandbox allow-scripts allow-forms allow-popups"
+    " allow-popups-to-escape-sandbox allow-modals allow-downloads"
+)
+
+# Types a browser does not show as a page: no policy, which would stop the
+# browser's PDF viewer.
+PLAIN_CONTENT_TYPES = frozenset(
+    (
+        "application/pdf",
+        "application/octet-stream",
+        "application/json",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/gzip",
+        "application/x-gzip",
+        "application/x-7z-compressed",
+        "application/x-rar-compressed",
+        "application/vnd.rar",
+        "application/x-tar",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.ms-access",
+        "application/rtf",
+        "application/vnd.google-earth.kmz",
+        "text/plain",
+        "text/csv",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/bmp",
+        "image/tiff",
+        "image/webp",
+    )
+)
+PLAIN_CONTENT_TYPE_PREFIXES = (
+    "application/vnd.openxmlformats-officedocument.",
+    "application/vnd.oasis.opendocument.",
+)
+XML_CONTENT_TYPES = frozenset(("text/xml", "application/xml"))
+# what browsers show as HTML, never as an XML document
+PAGE_XML_CONTENT_TYPES = frozenset(
+    ("application/xhtml+xml", "image/svg+xml", "application/vnd.wap.xhtml+xml")
+)
+_MEDIA_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$")
+
+
+def file_content_policy(content_type):
+    """The Content-Security-Policy for a stored file of this type, or None.
+
+    Browsers read a Content-Type with commas as a list and use its last type,
+    so anything but one well-formed type is treated as a page."""
+    value = (content_type or "").strip().lower()
+    media_type = value.split(";")[0].strip()
+    if "," in value or not _MEDIA_TYPE.match(media_type):
+        return ISOLATED_PAGE_POLICY
+    if media_type in PAGE_XML_CONTENT_TYPES:
+        return ISOLATED_PAGE_POLICY
+    # before the plain types: an office type can end in +xml
+    if media_type in XML_CONTENT_TYPES or media_type.endswith("+xml"):
+        return XML_DOCUMENT_POLICY
+    if media_type in PLAIN_CONTENT_TYPES or media_type.startswith(
+        PLAIN_CONTENT_TYPE_PREFIXES
+    ):
+        return None
+    return ISOLATED_PAGE_POLICY
+
+
+def set_file_security_headers(response, content_type):
+    """A stored file is sent as its type says, never guessed by the browser,
+    with the policy of file_content_policy."""
+    response.setHeader("X-Content-Type-Options", "nosniff")
+    policy = file_content_policy(content_type)
+    if policy:
+        response.setHeader("Content-Security-Policy", policy)
+
+
 def http_response_with_file(
     request, response, data_file, content_type, file_size, file_mtime
 ):
@@ -639,6 +732,8 @@ def http_response_with_file(
                     response.setHeader("Last-Modified", rfc1123_date(file_mtime))
                     response.setHeader("Content-Type", content_type)
                     response.setHeader("Content-Length", file_size)
+                    # a cache keeps the headers it has unless told others
+                    set_file_security_headers(response, content_type)
                     response.setStatus(304)
                     data_file.close()
                     return ""
@@ -646,6 +741,7 @@ def http_response_with_file(
         response.setHeader("Last-Modified", rfc1123_date(file_mtime))
         response.setHeader("Content-Type", content_type)
         response.setHeader("Content-Length", file_size)
+        set_file_security_headers(response, content_type)
     except BaseException:
         data_file.close()
         raise

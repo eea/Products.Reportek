@@ -175,6 +175,7 @@ class ResponseWithFileTest(BaseUnitTest):
                 call("Last-Modified", rfc1123_date(MTIME)),
                 call("Content-Type", "text/plain"),
                 call("Content-Length", len(DATA)),
+                call("X-Content-Type-Options", "nosniff"),
             ],
         )
 
