@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: HTTP Basic credentials only for the requests the user makes on
+        the site; add tests
 * security: send stored files with headers that say how browsers may show
         them; the proxies in front must add the Content-Security-Policy of
         the site, not replace the one of a response; add tests
