@@ -330,7 +330,8 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         },
         {
             "id": "allowedProxyChains",
-            "label": "Allowed proxy chains",
+            "label": "Allowed proxy chains (a line each: the URLs of the "
+            "proxies, as CAS lists them, separated by spaces)",
             "type": "lines",
             "mode": "w",
         },
@@ -727,10 +728,61 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         LOG.debug("CAS validation response user=%r attributes=%r", user, attributes)
         if not user:
             raise ValueError("CAS server did not validate ticket")
+        # a proxy ticket (proxyValidate, laxValidate): from the proxies allowed
+        self._checkProxyChain(self._proxy_chain(response), ticket)
         self._validateAuthenticationLevel(attributes or {})
         pgt = self._retrievePgt(pgtiou) if pgtiou else None
         principal = self._principal_from_cas(user, attributes or {}, pgt)
         return ReportekCASAssertion(principal)
+
+    @staticmethod
+    def _proxy_chain(response):
+        """The proxies a proxy ticket went through, as the CAS server lists
+        them (cas:proxies, the last proxy first); none for a service ticket."""
+        root = ElementTree.fromstring(response)
+        for success in root.iter():
+            if success.tag.split("}")[-1] != "authenticationSuccess":
+                continue
+            for element in success:
+                if element.tag.split("}")[-1] == "proxies":
+                    return tuple(
+                        proxy.text.strip()
+                        for proxy in element
+                        if proxy.tag.split("}")[-1] == "proxy"
+                        and proxy.text
+                        and proxy.text.strip()
+                    )
+        return ()
+
+    def _checkProxyChain(self, chain, ticket=""):
+        """A ticket that came through proxies is accepted only when any proxy
+        is (acceptAnyProxy) or when its chain is one of allowedProxyChains:
+        a line each, the URLs of the proxies as the CAS server lists them,
+        separated by spaces. A proxy ticket (PT-) the CAS server lists no
+        proxies for is a ticket from proxies that are not known."""
+        if self.acceptAnyProxy:
+            return
+        if not chain:
+            if not str(ticket or "").startswith("PT-"):
+                return
+            LOG.warning(
+                "CAS proxy ticket refused: the CAS server listed no proxies "
+                "for it (acceptAnyProxy is off)"
+            )
+            raise ValueError("CAS proxy ticket without a proxy chain")
+        allowed = {
+            tuple(line.split())
+            for line in (self.allowedProxyChains or ())
+            if line and line.strip()
+        }
+        if tuple(chain) in allowed:
+            return
+        LOG.warning(
+            "CAS proxy ticket refused: proxy chain %r is not one of "
+            "allowedProxyChains (acceptAnyProxy is off)",
+            " ".join(chain),
+        )
+        raise ValueError("CAS proxy chain not allowed: %r" % (chain,))
 
     def _parse_validation_response(self, response):
         root = ElementTree.fromstring(response)
