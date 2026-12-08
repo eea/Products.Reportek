@@ -1375,7 +1375,7 @@ class Collection(CatalogAware, Folder, Toolz, DFlowCatalogAware, BaseCollection)
     def notify_sync(self):
         engine = self.getEngine()
         if getattr(engine, "col_sync_rmq", False):
-            queue_msg(self.absolute_url(), queue="collections_sync")
+            queue_msg(RepUtils.service_url(self), queue="collections_sync")
 
     security.declareProtected(add_envelopes, "get_company_details")
 

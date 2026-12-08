@@ -418,13 +418,17 @@ class EnvelopeRemoteServicesManager:
                         l_key = str(schema)
                         if l_key in l_res:
                             l_res[l_key].append(
-                                parse_uri(docu.absolute_url(), http_res)
+                                parse_uri(RepUtils.service_url(docu), http_res)
                             )
                         else:
-                            l_res[l_key] = [parse_uri(docu.absolute_url(), http_res)]
+                            l_res[l_key] = [
+                                parse_uri(RepUtils.service_url(docu), http_res)
+                            ]
         # add the envelope 'xml' method for each obligation
         for l_dataflow in self.dataflow_uris:
-            l_res[l_dataflow] = [parse_uri(self.absolute_url(), http_res) + "/xml"]
+            l_res[l_dataflow] = [
+                parse_uri(RepUtils.service_url(self), http_res) + "/xml"
+            ]
         return l_res
 
     security.declareProtected("Use OpenFlow", "triggerApplication")

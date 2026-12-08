@@ -277,7 +277,8 @@ class EnvelopeCustomDataflows(Toolz):
         objs = [l_doc]
         # XML/RPC call to the converter
         l_server_name = getattr(self, CONVERTERS_ID).remote_converter
-        l_url = self.absolute_url() + "/" + l_id
+        # the converter fetches the file: on the site (RepUtils.service_url)
+        l_url = RepUtils.service_url(self) + "/" + l_id
         # default xls conversion xmlrpc method
         method_name = "convertDD_XML_split"
         dfm = self.getDataflowMappingsContainer()

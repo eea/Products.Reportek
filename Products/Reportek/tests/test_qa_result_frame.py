@@ -46,10 +46,6 @@ class Response:
 class QAResultFrameTest(QATestBase):
     def setUp(self):
         super().setUp()
-        # the URLs of the objects
-        self.root.REQUEST.physicalPathToURL = (
-            lambda path, relative=0: "http://example.com" + "/".join(path)
-        )
         self.session = Session()
         self.request = Mock(SESSION=self.session, RESPONSE=Response(), form={})
         self.request.get = Mock(return_value=None)

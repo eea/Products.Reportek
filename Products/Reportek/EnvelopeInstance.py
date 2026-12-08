@@ -69,6 +69,7 @@ from Products.Reportek.RepUtils import (
     getToolByName,
     refuse_when_frozen,
     safe_redirect_url,
+    service_url,
 )
 from Products.Reportek.workitem import workitem
 from Products.Reportek.permissions import (
@@ -1056,12 +1057,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     wk.triggerApplication(wk.id, REQUEST)
                     if rmq:
                         activity = self.getActivity(wk.id)
-                        queue_msg(
-                            RMQ_MESSAGE_FORMAT.format(
-                                self.absolute_url(), self.get_freq(wk.id)
-                            ),
-                            queue=self.get_rmq_queue(activity.getId()),
-                        )
+                        self._queue_forwarder_message(wk.id, activity.getId())
                     result["triggered"] = wk.activity_id
                 elif self.wf_status == "hybrid":
                     wk.triggerApplication(wk.id, REQUEST)
@@ -1159,6 +1155,14 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             )
         return destinations
 
+    def _queue_forwarder_message(self, workitem_id, activity_id):
+        """Ask the forwarder (RabbitMQ) to go on with the envelope, which it
+        calls at its URL on the site (RepUtils.service_url)."""
+        queue_msg(
+            RMQ_MESSAGE_FORMAT.format(service_url(self), self.get_freq(workitem_id)),
+            queue=self.get_rmq_queue(activity_id),
+        )
+
     def get_rmq_queue(self, act_id=None):
         engine = self.unrestrictedTraverse(ENGINE_ID, None)
         queue = getattr(engine, "env_fwd_rmq_queue", "fwd_envelopes")
@@ -1199,12 +1203,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     self.reindexObject()
                     self.startAutomaticApplication(workitem_id)
                     if rmq:
-                        queue_msg(
-                            RMQ_MESSAGE_FORMAT.format(
-                                self.absolute_url(), self.get_freq(workitem_id)
-                            ),
-                            queue=self.get_rmq_queue(activity.getId()),
-                        )
+                        self._queue_forwarder_message(workitem_id, activity.getId())
                 else:
                     self.wf_status = "manual"
                     self.reindexObject()
@@ -1544,12 +1543,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     application_url = self.getApplicationUrl(workitem_id)
                     application = self.restrictedTraverse(application_url)
                     if rmq and not isinstance(application, RemoteRabbitMQQAApplication):
-                        queue_msg(
-                            RMQ_MESSAGE_FORMAT.format(
-                                self.absolute_url(), self.get_freq(workitem_id)
-                            ),
-                            queue=self.get_rmq_queue(activity.getId()),
-                        )
+                        self._queue_forwarder_message(workitem_id, activity.getId())
                 else:
                     self.wf_status = "manual"
                     self.reindexObject()

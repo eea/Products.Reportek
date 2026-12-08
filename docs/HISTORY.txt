@@ -3,6 +3,10 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the URLs of the files, envelopes and collections sent to the
+        services Reportek calls (QA, conversions, the forwarder, the sync of
+        the collections, the Content Registry) are on the URL of the site,
+        REPORTEK_SITE_URL, when it is set; add tests
 * security: the output of the QA scripts run from an envelope is shown on
         the result page in a frame, as a page of its own; returning that
         output itself (return_inline) is an option of ReportekEngine, off by

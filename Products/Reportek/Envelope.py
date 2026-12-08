@@ -973,11 +973,11 @@ class Envelope(
 
         ping_argument = "delete" if delete else "create"
         # the main uri - the rdf listing everything inside
-        uris = [self.absolute_url() + "/rdf"]
+        uris = [RepUtils.service_url(self) + "/rdf"]
         innerObjsByMetatype = self._getObjectsForContentRegistry()
         # ping CR for inner uris
         uris.extend(
-            o.absolute_url()
+            RepUtils.service_url(o)
             for objs in list(innerObjsByMetatype.values())
             for o in objs
         )

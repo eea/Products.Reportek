@@ -9,7 +9,7 @@ from Products.Reportek.constants import (
     REPORTER_OWNER_ROLE,
 )
 from Products.Reportek.config import REPORTEK_DEPLOYMENT, DEPLOYMENT_BDR
-from Products.Reportek.RepUtils import getToolByName
+from Products.Reportek.RepUtils import getToolByName, service_url
 from Products.Reportek.events import LocalRolesChangedEvent
 from Products.Reportek.rabbitmq import queue_msg
 from zope.event import notify
@@ -113,6 +113,7 @@ class ManageRoles(BaseAdmin):
                             "entity": cur_entity,
                             "path": transfer_path,
                             "url": transfer.absolute_url(),
+                            "service_url": service_url(transfer),
                             "role": role,
                         }
                     )
@@ -121,6 +122,7 @@ class ManageRoles(BaseAdmin):
                     "entity": cur_entity,
                     "path": path,
                     "url": obj.absolute_url(),
+                    "service_url": service_url(obj),
                     "role": role,
                 }
             )
@@ -130,8 +132,7 @@ class ManageRoles(BaseAdmin):
             # notify role adding
             engine = self.context.unrestrictedTraverse(ENGINE_ID, None)
             if getattr(engine, "col_role_sync_rmq", False):
-                for url in [res.get("url") for res in results]:
-                    # TODO: add host info to path before publishing
+                for url in [res.get("service_url") for res in results]:
                     queue_msg(url, queue="collections_sync")
             self.request["search_term"] = ""
         self.request["op_results"] = results
@@ -206,6 +207,7 @@ class ManageRoles(BaseAdmin):
                                 "entity": entity,
                                 "path": transfer_path,
                                 "url": transfer.absolute_url(),
+                            "service_url": service_url(transfer),
                                 "role": role,
                             }
                         )
@@ -214,6 +216,7 @@ class ManageRoles(BaseAdmin):
                     "entity": entity,
                     "path": path,
                     "url": obj.absolute_url(),
+                    "service_url": service_url(obj),
                     "role": role,
                 }
             )
@@ -221,7 +224,7 @@ class ManageRoles(BaseAdmin):
         if results:
             engine = self.context.unrestrictedTraverse(ENGINE_ID, None)
             if getattr(engine, "col_role_sync_rmq", False):
-                for url in [res.get("url") for res in results]:
+                for url in [res.get("service_url") for res in results]:
                     queue_msg(url, queue="collections_sync")
 
             results.sort(key=itemgetter("path"))

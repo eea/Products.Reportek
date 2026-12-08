@@ -27,6 +27,7 @@ __all__ = [
     "LOCAL_CONVERTERS_PORT",
     "LOCAL_CONVERTERS_HOST",
     "LOCAL_CONVERTERS_SCHEME",
+    "REPORTEK_SITE_URL",
     "ENVELOPES_LISTING_PAGE_SIZE",
     "XLS_HEADINGS",
     "BDR_XLS_HEADINGS",
@@ -69,6 +70,10 @@ REPORTEK_DEPLOYMENT = os.environ.get("REPORTEK_DEPLOYMENT", DEPLOYMENT_MDR)
 LOCAL_CONVERTERS_PORT = os.environ.get("LOCAL_CONVERTERS_PORT", "5000")
 LOCAL_CONVERTERS_HOST = os.environ.get("LOCAL_CONVERTERS_HOST", "localhost")
 LOCAL_CONVERTERS_SCHEME = os.environ.get("LOCAL_CONVERTERS_SCHEME", "http")
+# The URL of the site (scheme and host, e.g. https://cdr.eionet.europa.eu),
+# that of the files and envelopes Reportek sends to the services it calls (QA,
+# converters). Empty: the URL the request names (its Host).
+REPORTEK_SITE_URL = os.environ.get("REPORTEK_SITE_URL", "").strip().rstrip("/")
 ZIP_CACHE_THRESHOLD = int(os.environ.get("ZIP_CACHE_THRESHOLD", 100000000))
 
 

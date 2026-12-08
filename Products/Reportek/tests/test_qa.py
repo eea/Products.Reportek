@@ -63,6 +63,10 @@ class QATestBase(BaseUnitTest):
         self.root.REQUEST = Mock(
             SERVER_URL="http://example.com", maybe_webdav_client=False
         )
+        # the URLs of the objects, as HTTPRequest.physicalPathToURL
+        self.root.REQUEST.physicalPathToURL = lambda path, relative=0: (
+            "" if relative else self.root.REQUEST.SERVER_URL
+        ) + "/".join(path)
         self.envelope = create_envelope(self.root)
         self.envelope.getMySelf = Mock(side_effect=Exception("no process"))
         self.doc = add_document(self.envelope, create_upload_file("<a/>", "data.xml"))

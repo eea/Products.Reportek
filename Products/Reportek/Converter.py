@@ -212,14 +212,16 @@ class RemoteConverter(Converter):
         return requests.post(url, data=data, stream=stream)
 
     def convert_for_script(self, file_obj):
-        result = self._do_conversion(file_obj.absolute_url())
+        result = self._do_conversion(RepUtils.service_url(file_obj))
         result.raise_for_status()
         return result.content
 
     def convert(self, file_obj):
         result = None
         try:
-            result = self._do_conversion(file_obj.absolute_url(), stream=True)
+            # the converter fetches the file: on the site, not on the host the
+            # request names
+            result = self._do_conversion(RepUtils.service_url(file_obj), stream=True)
             result.raise_for_status()
             headers = deepcopy(result.headers)
             # Let Zope add the transfer-encoding: chuncked header if

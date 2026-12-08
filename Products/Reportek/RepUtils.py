@@ -64,6 +64,7 @@ from ZPublisher import zpublish
 from ZPublisher.Iterators import IUnboundStreamIterator
 
 from Products.Five import BrowserView
+from Products.Reportek import config
 from Products.Reportek.config import XLS_HEADINGS, ZIP_CACHE_PATH
 from Products.Reportek.constants import DEFAULT_CATALOG
 from Products.Reportek.constants import REGISTRY
@@ -767,6 +768,18 @@ def framed_page_frame(context, src, title="Content"):
             _site_url(context) + "/++resource++static/framed_page_host.js"
         ),
     )
+
+
+def service_url(obj):
+    """The URL of obj for the services Reportek calls (QA, converters): on
+    config.REPORTEK_SITE_URL when it is set, not on the host the request
+    names (its Host header), which a service would then call."""
+    # a method of an object (the xml of an envelope): that of the object
+    if inspect.ismethod(obj):
+        return "%s/%s" % (service_url(obj.__self__), obj.__name__)
+    if not config.REPORTEK_SITE_URL:
+        return obj.absolute_url()
+    return config.REPORTEK_SITE_URL + obj.absolute_url_path()
 
 
 def http_response_with_file(

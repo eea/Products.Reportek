@@ -41,6 +41,7 @@ from zope.interface import implementer
 from ZPublisher import zpublish
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
+from Products.Reportek import RepUtils
 from Products.Reportek.BaseRemoteApplication import BaseRemoteApplication
 from Products.Reportek.interfaces import IQAApplication
 from Products.Reportek.rabbitmq import queue_msg
@@ -200,7 +201,7 @@ class RemoteRabbitMQQAApplication(BaseRemoteApplication):
         wk = getattr(self, workitem_id)
         l_envelope = wk.getMySelf()
         l_wk_prop = self.get_act_metadata(wk)
-        data = {"envelopeUrl": l_envelope.absolute_url(), "uuid": str(wk.UUID)}
+        data = {"envelopeUrl": RepUtils.service_url(l_envelope), "uuid": str(wk.UUID)}
         queue_msg(json.dumps(data, indent=4), self.qarequests, dq=False)
         # send_message_nodqueue(json.dumps(data, indent=4), self.qarequests)
         l_wk_prop["requests"]["published"] = DateTime()

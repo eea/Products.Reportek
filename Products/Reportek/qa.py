@@ -18,6 +18,7 @@ from AccessControl import Unauthorized, getSecurityManager
 from AccessControl.Permissions import view
 from Acquisition import aq_base
 
+from Products.Reportek import RepUtils
 from Products.Reportek.constants import (
     DATAFLOW_MAPPINGS,
     ENGINE_ID,
@@ -129,7 +130,12 @@ def run_qa_script(context, file_url, script_id):
     qa_app = get_qa_application(context)
     if not qa_app:
         return file_id, ["", QAResult("QA error: no QA application")]
+    # the QA service fetches the file: at its URL on the site, not at the one
+    # the request named
+    source_url = RepUtils.service_url(file_obj)
+    if engine is not None and getattr(engine, "qa_httpres", False):
+        source_url = source_url.replace("https://", "http://")
     try:
-        return file_id, qa_app.runQAScript(file_url, script_id)
+        return file_id, qa_app.runQAScript(source_url, script_id)
     except Exception as e:
         return file_id, ["", QAResult("QA error: {}".format(html.escape(str(e))))]

@@ -40,6 +40,7 @@ from zope.interface import implementer
 from ZPublisher import zpublish
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
+from Products.Reportek import RepUtils
 from Products.Reportek.BaseRemoteApplication import BaseRemoteApplication
 from Products.Reportek.exceptions import LocalConversionException
 from Products.Reportek.interfaces import IQAApplication
@@ -417,7 +418,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
         # get the property of the workitem which keeps all the instance data
         # for this operation
         l_wk_prop = getattr(l_workitem, self.app_name)
-        envelope_url = l_workitem.getMySelf().absolute_url()
+        envelope_url = RepUtils.service_url(l_workitem.getMySelf())
         try:
             url = "asynctasks/qajobs/batch"
             data = {"envelopeUrl": envelope_url}
