@@ -3,6 +3,9 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the HTML of a feedback (the output of the QA services) and of
+        its HTML attachments is shown on its page in a frame, as a page of
+        its own; add tests
 * security: HTTP Basic credentials only for the requests the user makes on
         the site; add tests
 * security: send stored files with headers that say how browsers may show

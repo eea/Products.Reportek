@@ -657,6 +657,29 @@ class ReportFeedback(
             )
         return result
 
+    security.declareProtected("View", "feedback_frame")
+
+    @zpublish(False)
+    def feedback_frame(self):
+        """The frame the HTML of the feedback is shown in on its page."""
+        return RepUtils.framed_page_frame(
+            self, self.absolute_url() + "/framed_content", title="Feedback"
+        )
+
+    security.declareProtected("View", "framed_content")
+
+    def framed_content(self, REQUEST):
+        """The HTML of the feedback, as the page its frame shows (in BDR with
+        the messages translated)."""
+        if self.getEngine().getDeploymentType() == "BDR":
+            text = ensure_text(self.renderFeedbacktext())
+        else:
+            text = ensure_text(self.feedbacktext)
+        # its links as on the page of the feedback
+        start, end = RepUtils.framed_page(self, self.absolute_url() + "/")
+        RepUtils.set_framed_page_headers(REQUEST.RESPONSE)
+        return start + text + end
+
     security.declareProtected("View", "compileFeedbacktext")
 
     def compileFeedbacktext(self, REQUEST):
@@ -665,8 +688,9 @@ class ReportFeedback(
         """
         response = REQUEST.RESPONSE
         response.setHeader("Content-type", self.content_type)
-        # fixme: loop chunk of data to display, not all at once
-        response.write(ensure_text(self.feedbacktext))
+        RepUtils.set_file_security_headers(response, self.content_type)
+        # the publisher encodes it with the charset of the type
+        return ensure_text(self.feedbacktext)
 
     @zpublish(False)
     def getActivityDetails(self, p_attribute):

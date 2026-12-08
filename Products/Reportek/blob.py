@@ -320,22 +320,34 @@ class OfsBlobFile(_SimpleItem.Item_w__name__, _SimpleItem.SimpleItem):
     def view(self, REQUEST, RESPONSE):
         """View the content in a web page"""
         if self.data_file.content_type.startswith(CONTENT_TYPE_HTML):
-            separator = "HEADER-FOOTER-SPLIT"
-            html = self._view_tmpl(content=separator)
-            header, footer = html.split(separator)
-            RESPONSE.setHeader("Content-Type", CONTENT_TYPE_HTML)
-            data_file_handle = self.data_file.open()
-
-            def chunks():
-                yield header.encode("utf-8")
-                yield from RepUtils.iter_file_data(data_file_handle)
-                yield footer.encode("utf-8")
-
-            return RepUtils.StreamIterator(chunks(), data_file_handle.close)
+            return self._view_tmpl(
+                content=RepUtils.framed_page_frame(
+                    self, self.absolute_url() + "/framed_content"
+                )
+            )
 
         else:
             link = '<a href="{url}">Download</a>'.format(url=self.absolute_url())
             return self._view_tmpl(content=link)
+
+    # the permission: after the method view, the name is the method
+    security.declareProtected("View", "framed_content")
+
+    def framed_content(self, REQUEST, RESPONSE):
+        """The HTML of the file, as the page the frame of view shows."""
+        if not self.data_file.content_type.startswith(CONTENT_TYPE_HTML):
+            return self.index_html(REQUEST, RESPONSE)
+        # its links as on the page of view
+        start, end = RepUtils.framed_page(self, self.absolute_url() + "/")
+        RepUtils.set_framed_page_headers(RESPONSE)
+        data_file_handle = self.data_file.open()
+
+        def chunks():
+            yield start.encode("utf-8")
+            yield from RepUtils.iter_file_data(data_file_handle)
+            yield end.encode("utf-8")
+
+        return RepUtils.StreamIterator(chunks(), data_file_handle.close)
 
     manage_main = PageTemplateFile("zpt/blob_main.zpt", globals())
 

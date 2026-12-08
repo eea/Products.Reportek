@@ -38,6 +38,7 @@ import traceback
 from copy import deepcopy
 from datetime import datetime
 from gzip import GzipFile
+from html import escape as html_escape
 from io import IOBase
 from pathlib import Path
 
@@ -697,6 +698,75 @@ def set_file_security_headers(response, content_type):
     policy = file_content_policy(content_type)
     if policy:
         response.setHeader("Content-Security-Policy", policy)
+
+
+# HTML that is not the site's (the output of the QA services, the HTML of a
+# feedback) is shown on a page of the site in a frame, as a page in the
+# sandbox of ISOLATED_PAGE_POLICY: its scripts run, as if on a site of their
+# own. A link the user clicks in it opens in the page.
+FRAMED_PAGE_POLICY = ISOLATED_PAGE_POLICY + " allow-top-navigation-by-user-activation"
+FRAME_SANDBOX = FRAMED_PAGE_POLICY[len("sandbox ") :]
+# the styles of the pages of the site, the HTML was made to be shown in them
+FRAMED_PAGE_STYLESHEETS = (
+    ("++resource++static/eionet/screen.css", "screen"),
+    ("++resource++static/eionet/print.css", "print"),
+    ("/styles/eionet2007.css", "screen"),
+)
+
+
+def _site_url(context):
+    return context.getPhysicalRoot().absolute_url()
+
+
+def framed_page(context, base_url):
+    """The start and the end of the page that shows HTML in a frame
+    (framed_page_frame), the HTML goes between them. Its links are relative
+    to base_url, as on the page the HTML was shown in before."""
+    site = _site_url(context)
+    links = "".join(
+        '<link rel="stylesheet" type="text/css" href="{}" media="{}" />'.format(
+            html_escape(href if href.startswith("/") else site + "/" + href),
+            media,
+        )
+        for href, media in FRAMED_PAGE_STYLESHEETS
+    )
+    start = (
+        "<!DOCTYPE html>\n"
+        '<html><head><meta charset="utf-8" />'
+        '<base href="{base}" />{links}'
+        # the HTML is as high as it is, in the frame
+        "<style>body {{ padding: 0; }} #workarea {{ margin: 0;"
+        " min-height: 0 !important; height: auto !important; }}</style>"
+        '</head><body class="fullscreen framed-page"><div id="workarea">'
+    ).format(base=html_escape(base_url), links=links)
+    end = (
+        '</div><script type="text/javascript" src="{}"></script></body></html>'
+    ).format(html_escape(site + "/++resource++static/framed_page.js"))
+    return start, end
+
+
+def set_framed_page_headers(response):
+    response.setHeader("Content-Type", "text/html; charset=utf-8")
+    response.setHeader("X-Content-Type-Options", "nosniff")
+    response.setHeader("Content-Security-Policy", FRAMED_PAGE_POLICY)
+
+
+def framed_page_frame(context, src, title="Content"):
+    """The frame, for a page of the site, that shows the framed_page at src.
+    It takes the height of the page it shows."""
+    return (
+        '<iframe class="framed-page" src="{src}" sandbox="{sandbox}"'
+        ' title="{title}" style="width: 100%; height: 600px; border: 0;">'
+        "</iframe>"
+        '<script type="text/javascript" src="{script}"></script>'
+    ).format(
+        src=html_escape(src),
+        sandbox=FRAME_SANDBOX,
+        title=html_escape(title),
+        script=html_escape(
+            _site_url(context) + "/++resource++static/framed_page_host.js"
+        ),
+    )
 
 
 def http_response_with_file(

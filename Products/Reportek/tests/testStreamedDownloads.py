@@ -406,27 +406,27 @@ class BlobFileDownloadTest(BaseUnitTest):
             response.setHeader.call_args_list,
         )
 
-    def test_the_view_of_a_page_is_streamed_between_the_header_and_the_footer(
+    def test_the_framed_page_is_streamed_between_its_start_and_its_end(
         self,
     ):
         blob_file = self.blob_file("text/html", b"<p>the content</p>")
         response = Mock()
-        with patch.object(
-            OfsBlobFile,
-            "_view_tmpl",
-            Mock(return_value="<body>HEADER-FOOTER-SPLIT</body>"),
+        with patch(
+            "Products.Reportek.RepUtils.framed_page",
+            Mock(return_value=("<body>", "</body>")),
         ):
-            body = blob_file.view(request_with(), response)
+            body = blob_file.framed_content(request_with(), response)
         self.assertTrue(IUnboundStreamIterator.providedBy(body))
         self.assertEqual(b"".join(body), b"<body><p>the content</p></body>")
         response.write.assert_not_called()
 
-    def test_the_file_of_the_view_is_closed_when_it_is_dropped(self):
+    def test_the_file_of_the_framed_page_is_closed_when_it_is_dropped(self):
         blob_file = self.blob_file("text/html", b"<p>the content</p>")
-        with patch.object(
-            OfsBlobFile, "_view_tmpl", Mock(return_value="HEADER-FOOTER-SPLIT")
+        with patch(
+            "Products.Reportek.RepUtils.framed_page",
+            Mock(return_value=("", "")),
         ):
-            body = blob_file.view(request_with(), Mock())
+            body = blob_file.framed_content(request_with(), Mock())
         next(body)
         body.close()
 
