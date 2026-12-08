@@ -73,9 +73,7 @@ class SpreadsheetTestCase(BaseTest, ConfigureReportek):
         sent_url = mock_invoke.call_args[0][2]
         self.assertEqual(
             sent_url,
-            "https://cdr.example"
-            + self.envelope.absolute_url_path()
-            + "/testfile.txt",
+            "https://cdr.example" + self.envelope.absolute_url_path() + "/testfile.txt",
         )
 
     def test_upload_empty_xml(self):

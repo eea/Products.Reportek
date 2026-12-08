@@ -207,7 +207,7 @@ class ManageRoles(BaseAdmin):
                                 "entity": entity,
                                 "path": transfer_path,
                                 "url": transfer.absolute_url(),
-                            "service_url": service_url(transfer),
+                                "service_url": service_url(transfer),
                                 "role": role,
                             }
                         )

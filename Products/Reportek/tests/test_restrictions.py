@@ -42,8 +42,19 @@ class RestrictionsTest(BaseTest, ConfigureReportek):
 
     def test_what_is_not_in_the_envelope_is_refused(self):
         deep = "[" * 5000 + "]" * 5000
-        for ids in (["../data.txt"], ["missing.txt"], [None], [""], "['a', 1]", "[x", deep):
-            for method in (self.envelope.manage_restrict, self.envelope.manage_unrestrict):
+        for ids in (
+            ["../data.txt"],
+            ["missing.txt"],
+            [None],
+            [""],
+            "['a', 1]",
+            "[x",
+            deep,
+        ):
+            for method in (
+                self.envelope.manage_restrict,
+                self.envelope.manage_unrestrict,
+            ):
                 with self.subTest(ids=ids, method=method.__name__):
                     with self.assertRaises(BadRequest):
                         method(ids)
@@ -77,7 +88,9 @@ class RestrictionsTest(BaseTest, ConfigureReportek):
         # (acquired from the collection)
         dialog = aq_base(self.envelope).messageDialog = Mock(return_value="page")
         self.envelope.manage_restrict(["data.txt"], REQUEST=request)
-        self.assertEqual(dialog.call_args[1]["message"], "The files are now restricted!")
+        self.assertEqual(
+            dialog.call_args[1]["message"], "The files are now restricted!"
+        )
         self.envelope.manage_unrestrict(["data.txt"], REQUEST=request)
         self.assertEqual(dialog.call_args[1]["message"], "The files are now public!")
 

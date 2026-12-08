@@ -69,9 +69,7 @@ def copy_qa_application(app, qarepo):
     current = getattr(engine, "QA_application", "")
     if old and old != current:
         engine.QA_application = old
-        log_msg(
-            "ReportekEngine.QA_application set to %r (was %r)" % (old, current)
-        )
+        log_msg("ReportekEngine.QA_application set to %r (was %r)" % (old, current))
     else:
         log_msg("ReportekEngine.QA_application kept as %r" % (current,))
     return True
@@ -89,7 +87,9 @@ def remove_qa_repository(app, qarepo):
             )
         )
     app._delObject(constants.QAREPOSITORY_ID)
-    log_msg("Removed /%s and %d object(s) in it" % (constants.QAREPOSITORY_ID, len(ids)))
+    log_msg(
+        "Removed /%s and %d object(s) in it" % (constants.QAREPOSITORY_ID, len(ids))
+    )
 
 
 def remove_legacy_converters(app):

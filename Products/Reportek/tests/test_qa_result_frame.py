@@ -56,9 +56,7 @@ class QAResultFrameTest(QATestBase):
             "run_qa_script",
             return_value=("data.xml", [result[0], qa.QAResult(result[1])]),
         ):
-            return self.envelope.runQAScript(
-                "data.xml", "42", self.request, **kwargs
-            )
+            return self.envelope.runQAScript("data.xml", "42", self.request, **kwargs)
 
     def token(self):
         return self.session[QA_RESULT_KEY][0]
@@ -87,9 +85,7 @@ class QAResultFrameTest(QATestBase):
         self.run_script()
         body, response = self.result()
         self.assertIn(OUTPUT, body)
-        self.assertIn(
-            '<base href="{}/" />'.format(self.envelope.absolute_url()), body
-        )
+        self.assertIn('<base href="{}/" />'.format(self.envelope.absolute_url()), body)
         self.assertEqual(
             response.getHeader("Content-Security-Policy"), FRAMED_PAGE_POLICY
         )
@@ -189,9 +185,7 @@ class QAResultFrameTest(QATestBase):
             "sandbox allow-scripts allow-forms allow-popups"
             " allow-popups-to-escape-sandbox allow-modals allow-downloads",
         )
-        self.assertEqual(
-            self.request.RESPONSE.getHeader("Content-Type"), "text/html"
-        )
+        self.assertEqual(self.request.RESPONSE.getHeader("Content-Type"), "text/html")
         self.assertNotIn(QA_RESULT_KEY, self.session)
 
     def test_the_output_a_page_asks_for_inline_leaves_its_headers(self):

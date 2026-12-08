@@ -31,7 +31,7 @@ PAYLOAD = '<img src="x" onerror="document.body.dataset.xss=1">'
 QA_OUTPUT = (
     '<div class="feedbacktext"><span id="feedbackStatus" class="INFO">OK'
     "</span><script>function toggle(divName, linkName) {}</script>"
-    '<a href="javascript:toggle(\'a\', \'b\')">Show records</a>' + PAYLOAD + "</div>"
+    "<a href=\"javascript:toggle('a', 'b')\">Show records</a>" + PAYLOAD + "</div>"
 )
 
 
@@ -63,9 +63,7 @@ class PolicyTest(unittest.TestCase):
         self.assertNotIn(" allow-top-navigation ", FRAMED_PAGE_POLICY + " ")
 
     def test_the_frame_has_the_sandbox_of_the_page(self):
-        self.assertEqual(
-            FRAME_SANDBOX.split(), FRAMED_PAGE_POLICY.split()[1:]
-        )
+        self.assertEqual(FRAME_SANDBOX.split(), FRAMED_PAGE_POLICY.split()[1:])
 
     def test_the_headers(self):
         response = Headers()
@@ -199,9 +197,7 @@ class FeedbackFrameTest(BaseTest, ConfigureReportek):
         with self.deployment("CDR"):
             body = self.feedback.framed_content(request)
         self.assertIn(QA_OUTPUT, body)
-        self.assertIn(
-            '<base href="{}/" />'.format(self.feedback.absolute_url()), body
-        )
+        self.assertIn('<base href="{}/" />'.format(self.feedback.absolute_url()), body)
         self.assertEqual(
             request.RESPONSE.getHeader("Content-Security-Policy"),
             FRAMED_PAGE_POLICY,
@@ -300,9 +296,7 @@ class AttachmentFrameTest(BaseTest, ConfigureReportek):
     def test_the_framed_page_of_a_file_that_is_not_a_page_is_the_file(self):
         self.store("application/pdf", b"%PDF-1.4")
         response = self.app.REQUEST.RESPONSE
-        with patch.object(
-            RepUtils, "framed_page", Mock(side_effect=AssertionError)
-        ):
+        with patch.object(RepUtils, "framed_page", Mock(side_effect=AssertionError)):
             body = self.blob.framed_content(self.app.REQUEST, response)
         self.assertEqual(body.read(), b"%PDF-1.4")
         body.close()

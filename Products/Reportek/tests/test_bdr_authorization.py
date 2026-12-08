@@ -13,9 +13,7 @@ class IsWithinTest(unittest.TestCase):
     def test_the_collection_and_what_is_inside(self):
         self.assertTrue(is_within("fgases/de/10002", "fgases/de/10002"))
         self.assertTrue(is_within("fgases/de/10002/envabc", "fgases/de/10002"))
-        self.assertTrue(
-            is_within("fgases/de/10002/envabc/data.xml", "fgases/de/10002")
-        )
+        self.assertTrue(is_within("fgases/de/10002/envabc/data.xml", "fgases/de/10002"))
 
     def test_not_other_collections(self):
         self.assertFalse(is_within("fgases/de/100021", "fgases/de/10002"))

@@ -153,7 +153,9 @@ class RedirectTest(unittest.TestCase):
 
         import Products.Reportek
 
-        path = os.path.join(os.path.dirname(Products.Reportek.__file__), "configure.zcml")
+        path = os.path.join(
+            os.path.dirname(Products.Reportek.__file__), "configure.zcml"
+        )
         handlers = {
             (s.get("for"), s.get("handler"))
             for s in ET.parse(path).getroot().iter()

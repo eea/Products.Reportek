@@ -53,8 +53,8 @@ class ProxyChainTest(unittest.TestCase):
         plugin = self.plugin(proxies=(PROXY_A,))
         self.assertFalse(plugin.acceptAnyProxy)
         # the logging of the test runner can disable the logger: its calls
-        with patch("Products.Reportek.ReportekCASPlugin.LOG") as log, (
-            self.assertRaises(ValueError)
+        with patch("Products.Reportek.ReportekCASPlugin.LOG") as log, self.assertRaises(
+            ValueError
         ):
             self.validate(plugin)
         # the chain, to be allowed if it is a proxy of the site
@@ -75,7 +75,9 @@ class ProxyChainTest(unittest.TestCase):
 
     def test_only_the_whole_chain_in_its_order(self):
         for proxies in ((PROXY_B, PROXY_A), (PROXY_A,), (PROXY_A, PROXY_B, PROXY_A)):
-            plugin = self.plugin(proxies=proxies, allowed=("%s %s" % (PROXY_A, PROXY_B),))
+            plugin = self.plugin(
+                proxies=proxies, allowed=("%s %s" % (PROXY_A, PROXY_B),)
+            )
             with self.assertRaises(ValueError, msg=proxies):
                 self.validate(plugin)
 

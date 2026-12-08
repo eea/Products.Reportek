@@ -197,9 +197,7 @@ class SyncAndPingTest(unittest.TestCase):
         )
         with on_site(), patch.object(module, "queue_msg") as queue_msg:
             module.Collection.notify_sync(collection)
-        queue_msg.assert_called_once_with(
-            SITE + "/fgases/de", queue="collections_sync"
-        )
+        queue_msg.assert_called_once_with(SITE + "/fgases/de", queue="collections_sync")
 
     def test_the_content_registry_fetches_the_envelope_on_the_site(self):
         from Products.Reportek import Envelope as module
@@ -256,9 +254,7 @@ class RoleSyncTest(unittest.TestCase):
             "Products.Reportek.views.manage_roles.notify"
         ), patch(
             "Products.Reportek.views.manage_roles.REPORTEK_DEPLOYMENT", "CDR"
-        ), patch(
-            "Products.Reportek.views.manage_roles.queue_msg"
-        ) as queue_msg:
+        ), patch("Products.Reportek.views.manage_roles.queue_msg") as queue_msg:
             getattr(view, method)()
         return view, queue_msg
 

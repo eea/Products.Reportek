@@ -77,7 +77,9 @@ class RuleTest(unittest.TestCase):
 
     def test_other_sites_of_the_same_site_keep_them(self):
         # the webforms, on another host of the same site, call with CORS
-        req = request("POST", **{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"})
+        req = request(
+            "POST", **{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "cors"}
+        )
         self.assertEqual(kept(req), ("admin", "secret"))
 
     def test_browsers_without_fetch_metadata(self):
