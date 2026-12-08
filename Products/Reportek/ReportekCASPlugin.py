@@ -22,9 +22,11 @@ from dataclasses import dataclass
 from urllib.parse import urlencode, urljoin, urlparse, urlunparse, parse_qsl
 
 import requests
+import transaction
 from AccessControl import ClassSecurityInfo
 from AccessControl.class_init import InitializeClass
 from OFS.Cache import Cacheable
+from zExceptions import Redirect
 from persistent import Persistent
 
 try:
@@ -55,6 +57,9 @@ from Products.Reportek.config import DEPLOYMENT_BDR, REPORTEK_DEPLOYMENT
 from Products.Reportek.constants import ECAS_ID
 
 LOG = logging.getLogger("Products.Reportek.ReportekCASPlugin")
+# on a request: the URL of its page without the CAS ticket, to send the
+# browser to after the login (redirect_without_ticket)
+TICKET_REDIRECT = "_reportek_cas_ticket_redirect"
 CAS_CACHE_PREFIX = os.environ.get("CAS_CACHE_PREFIX", "reportek:cas")
 
 # Ranked EU Login authentication levels.  Only these can be compared against
@@ -149,6 +154,33 @@ def _strip_ticket(url):
         if k.lower() != "ticket"
     ]
     return urlunparse(parsed._replace(query=urlencode(query)))
+
+
+def _is_page_navigation(request):
+    """Whether a browser asks for a page to show: Sec-Fetch-Mode navigate,
+    or, from a browser that does not send it, HTML accepted."""
+    header = getattr(request, "getHeader", None)
+    if header is None:
+        return False
+    mode = (header("Sec-Fetch-Mode") or "").strip().lower()
+    if mode:
+        return mode == "navigate"
+    return "text/html" in (header("Accept") or "").lower()
+
+
+def redirect_without_ticket(event):
+    """IPubAfterTraversal subscriber: after a login with the ticket in the URL
+    of a page (marked by ReportekCASPlugin._markTicketRedirect), send the
+    browser to the page without it, before the page is published (once, with
+    the login of the session)."""
+    other = getattr(event.request, "other", None) or {}
+    url = other.get(TICKET_REDIRECT)
+    if not url:
+        return
+    # the redirect aborts the transaction: keep what the login wrote (the
+    # mapping of the user, internalMapping)
+    transaction.commit()
+    raise Redirect(url)
 
 
 def _text(element):
@@ -556,6 +588,8 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
                     self._clearRevocation(session_id)
                 if self.useSession:
                     session.set(self.CAS_ASSERTION, assertion)
+                    # the session keeps the login: the ticket can go
+                    self._markTicketRedirect(request, ticket)
             else:
                 LOG.warning(
                     "CAS assertion validated but no session data could be created"
@@ -903,6 +937,26 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             query = request.get("QUERY_STRING", "")
             service = _strip_ticket("%s?%s" % (url, query) if query else url)
         return service if raw else service
+
+    def _markTicketRedirect(self, request, ticket):
+        """After a login with a service ticket in the URL of a page a browser
+        shows (a GET or HEAD navigation), mark the request to be sent to that
+        URL without the ticket (redirect_without_ticket): it does not stay in
+        the address bar, the history or the Referer of what follows (single
+        logout ends the session of a ticket). Not for the proxy tickets of
+        services, which keep no session."""
+        if not str(ticket or "").startswith("ST-"):
+            return
+        method = (request.get("REQUEST_METHOD") or "GET").upper()
+        if method not in ("GET", "HEAD") or not _is_page_navigation(request):
+            return
+        url = request.get("ACTUAL_URL") or request.get("URL") or ""
+        if not url:
+            return
+        query = request.get("QUERY_STRING", "")
+        request.set(
+            TICKET_REDIRECT, _strip_ticket("%s?%s" % (url, query) if query else url)
+        )
 
     def getProxyCallbackUrl(self):
         return (

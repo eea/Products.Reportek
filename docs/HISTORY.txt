@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: BDR, after a CAS login the browser is sent to the page without
+        the ticket in its URL; add tests
 * security: BDR, the CAS plugin accepts a ticket that came through proxies
         only as acceptAnyProxy and allowedProxyChains say; add tests
 * security: the URLs of the files, envelopes and collections sent to the
