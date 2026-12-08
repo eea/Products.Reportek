@@ -1425,13 +1425,17 @@ class EnvelopeCustomDataflows(Toolz):
             ret = domEl.getElementsByTagName(nodeName)[0].childNodes[0].data
         return ret
 
+    security.declarePrivate("getFormContentAsXML")
+
     def getFormContentAsXML(self, form_name):
-        # Load an XML from 'report document'/disk into minidom for parsing
+        # Load an XML from 'report document'/disk into minidom for parsing;
+        # a file the user may not view is as one that is not there
         ret = None
         for doc in self.objectValues(METATYPE_DOCUMENT):
             if doc.id == form_name:
-                with doc.data_file.open() as f:
-                    ret = f.read()
+                if getSecurityManager().checkPermission("View", doc):
+                    with doc.data_file.open() as f:
+                        ret = f.read()
                 break
         return parseString(ret)
 

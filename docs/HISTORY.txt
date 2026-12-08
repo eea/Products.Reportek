@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the zones of a region (AQQ forms) are read only from the files
+        the user may view; add tests
 * fix: BDR, the messages of QA feedback that declares the i18n prefix with
         the ZCML namespace are translated again; add tests
 * security: releasing or unreleasing an envelope is refused while it is
