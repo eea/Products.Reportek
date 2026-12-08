@@ -38,7 +38,8 @@
         <option tal:condition="fgas_allowed" value="FGAS" i18n:translate="">FGAS</option>
       </select>
     </div>
-    <table class="table" id="approval-table">
+    <table class="table" id="approval-table"
+           tal:attributes="data-authenticator here/@@authenticator/token">
       <thead>
         <tr>
           <th i18n:translate="">Company</th>

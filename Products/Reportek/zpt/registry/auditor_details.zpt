@@ -58,6 +58,8 @@
           <!-- Action Form -->
           <div class="box-small no-borders pull-left org-actions">
             <form id="action-form" method="post">
+              <input type="hidden" name="_authenticator"
+                     tal:attributes="value here/@@authenticator/token" />
               <input type="hidden" name="orgid" tal:attributes="value auditor/auditor_uid" />
               <input type="hidden" name="orgaction" value="" />
               <input type="hidden" name="newval" value="" />

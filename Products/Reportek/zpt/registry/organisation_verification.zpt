@@ -52,6 +52,8 @@
           <p i18n:translate="">Please choose one of the following companies to match.</p>
 
           <form method="post">
+            <input type="hidden" name="_authenticator"
+                   tal:attributes="value here/@@authenticator/token" />
             <tal:block condition="company/candidates"
                        repeat="candidate company/candidates">
               <tal:block metal:use-macro="here/partials/macros/short_organisation_details" />

@@ -3,6 +3,10 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: BDR, the changes made from the registry pages (locking down or
+        unlocking the old collection of a company, unverifying, approving or
+        updating a company, the notification emails, importing stocks) are made
+        from their forms, posted with their token; add tests
 * security: only the files of an envelope are restricted from the public or
         made public, and not while it is frozen; add tests
 * security: the zones of a region (AQQ forms) are read only from the files

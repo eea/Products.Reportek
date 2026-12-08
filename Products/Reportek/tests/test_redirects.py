@@ -157,7 +157,9 @@ class NoUncheckedRedirectTest(unittest.TestCase):
         response = SimpleNamespace(redirect=lambda url: url)
         view = SatelliteRegistryManagement.__new__(SatelliteRegistryManagement)
         view.context = Context()
-        view.request = SimpleNamespace(response=response)
+        view.request = SimpleNamespace(response=response, method="POST")
+        # (the form token: tests/test_registry_lockdown.py)
+        view._check_form_post = lambda: None
         api = SimpleNamespace(
             lockDownCompany=lambda *args: None, unlockCompany=lambda *args: None
         )
