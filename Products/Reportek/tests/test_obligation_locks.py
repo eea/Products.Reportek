@@ -710,6 +710,21 @@ class FrozenEnvelopeTestCase(BaseTest):
                     getattr(self.env, name)()
         self.assertFalse(self.env.released)
 
+    def test_a_reporter_cannot_restrict_or_make_files_public(self):
+        self.as_manager()
+        self.env.manage_addProduct["Reportek"].manage_addHyperlink(
+            "link", "", "https://example.org/"
+        )
+        self.engine.set_lock(BASEL, kind="migrated")
+        self.as_reporter()
+        for name in ("manage_restrict", "manage_unrestrict"):
+            with self.subTest(action=name):
+                with self.assertRaises(Forbidden):
+                    getattr(self.env, name)(["link"])
+        self.as_manager()
+        self.env.manage_restrict(["link"])
+        self.assertEqual(self.env.link.acquiredRolesAreUsedBy("View"), "")
+
     def test_a_manager_still_releases_and_unreleases(self):
         self.engine.set_lock(BASEL, kind="migrated")
         self.as_manager()

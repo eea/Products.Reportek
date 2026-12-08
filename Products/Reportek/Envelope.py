@@ -27,6 +27,8 @@ Envelopes are the basic container objects and are analogous to directories.
 
 $Id$"""
 
+import ast
+import builtins
 import json
 import logging
 import os
@@ -1236,14 +1238,55 @@ class Envelope(
     # have View access.
     ##################################################
 
+    # what can be restricted from the public or made public
+    RESTRICTABLE = (DOCUMENT_META_TYPE, FEEDBACK_META_TYPE, HYPERLINK_META_TYPE)
+
+    def _restrictable_ids(self, ids):
+        """Of the ids of objects of this envelope, those of its files
+        (documents, feedback, hyperlinks), as a list; None for none. The
+        others (workitems...) are left as they are; an id that names nothing
+        of the envelope is refused. A list may come as its Python text (a link
+        of the envelope pages: ?ids=['a.xml', 'b.xml'])."""
+        if ids is None:
+            return None
+        if isinstance(ids, str):
+            ids = self._ids_from_text(ids)
+        files = []
+        for oid in list(ids):
+            ob = self._getOb(oid, None) if isinstance(oid, str) and oid else None
+            if ob is None:
+                raise BadRequest("Not in this envelope: %r" % (oid,))
+            if getattr(ob, "meta_type", None) in self.RESTRICTABLE:
+                files.append(oid)
+        return files
+
+    @staticmethod
+    def _ids_from_text(text):
+        text = text.strip()
+        if not text.startswith("["):
+            return [text]
+        try:
+            ids = ast.literal_eval(text)
+        # (SyntaxError is DateTime's in this module); too deep or too big a
+        # text is a bad request as well
+        except (ValueError, builtins.SyntaxError, RecursionError, MemoryError):
+            raise BadRequest("Not a list of ids: %r" % (text,))
+        if not isinstance(ids, (list, tuple)) or not all(
+            isinstance(i, str) for i in ids
+        ):
+            raise BadRequest("Not a list of ids: %r" % (text,))
+        return list(ids)
+
     security.declareProtected(change_envelopes, "manage_restrict")
 
+    @refuse_when_frozen
     def manage_restrict(self, ids=None, REQUEST=None):
         """
         Restrict access to the named objects.
         Figure out what roles exist, but don't give access to
         anonymous and authenticated
         """
+        ids = self._restrictable_ids(ids)
         acquire = 0
         vr = list(self.valid_roles())
         if self.restricted:
@@ -1279,18 +1322,13 @@ class Envelope(
 
     security.declareProtected(change_envelopes, "manage_unrestrict")
 
+    @refuse_when_frozen
     def manage_unrestrict(self, ids=None, REQUEST=None):
         """
         Remove access restriction to the named objects.
         """
-        # if this is called via HTTP, the list will just be a string
-        if isinstance(ids, str):
-            l_ids = ids[1:-1].split(", ")
-            l_ids = [x[1:-1] for x in l_ids]
-        else:
-            l_ids = ids
+        l_ids = self._restrictable_ids(ids)
         process = None
-        restricted = []
         if getattr(self, "process_path"):
             process = self.unrestrictedTraverse(self.process_path)
         else:
@@ -1308,34 +1346,25 @@ class Envelope(
                 REQUEST,
             )
 
-        if process.restricted and not getSecurityManager().checkPermission(
-            view_management_screens, self
+        # in a restricted workflow only managers make files public
+        if (
+            l_ids
+            and process.restricted
+            and not getSecurityManager().checkPermission(view_management_screens, self)
         ):
-            for oid in l_ids:
-                obj = self.unrestrictedTraverse(oid)
-                m_types = [
-                    DOCUMENT_META_TYPE,
-                    FEEDBACK_META_TYPE,
-                    HYPERLINK_META_TYPE,
-                ]
-                if getattr(obj, "meta_type", None) in m_types:
-                    restricted.append(oid)
-        if restricted:
-            msg = (
-                """This is a restricted workflow, """
-                """unable to make objects public!"""
+            return error_response(
+                ValueError,
+                "This is a restricted workflow, unable to make objects public!",
+                REQUEST,
             )
-            l_ids = [oid for oid in l_ids if oid not in restricted]
-            if l_ids:
-                self._set_restrictions(l_ids, roles=[], acquire=1, permission="View")
-                msg = (
-                    """This is a restricted workflow, some object """
-                    """types restricted status have not been altered!"""
-                )
-            return error_response(ValueError, msg, REQUEST)
 
         return self._set_restrictions(
-            l_ids, roles=[], acquire=1, permission="View", REQUEST=REQUEST
+            l_ids,
+            roles=[],
+            acquire=1,
+            permission="View",
+            REQUEST=REQUEST,
+            message="The files are now public!",
         )
 
     security.declareProtected(change_envelopes, "restrict_editing_files")
@@ -1376,7 +1405,13 @@ class Envelope(
         )
 
     def _set_restrictions(
-        self, ids, roles=[], acquire=0, permission="View", REQUEST=None
+        self,
+        ids,
+        roles=[],
+        acquire=0,
+        permission="View",
+        REQUEST=None,
+        message="The files are now restricted!",
     ):
         """
         Set access to the named objects.
@@ -1400,7 +1435,7 @@ class Envelope(
             ob = self._getOb(id)
             ob.manage_permission(permission, roles=roles, acquire=acquire)
         if REQUEST is not None:
-            return self.messageDialog(message="The files are now restricted!")
+            return self.messageDialog(message=message)
 
     security.declarePublic("areRestrictions")
 

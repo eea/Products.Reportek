@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: only the files of an envelope are restricted from the public or
+        made public, and not while it is frozen; add tests
 * security: the zones of a region (AQQ forms) are read only from the files
         the user may view; add tests
 * fix: BDR, the messages of QA feedback that declares the i18n prefix with
