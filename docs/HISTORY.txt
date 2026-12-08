@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: releasing or unreleasing an envelope is refused while it is
+        frozen, as the other changes to it; add tests
 * security: BDR, after a CAS login the browser is sent to the page without
         the ticket in its URL; add tests
 * security: BDR, the CAS plugin accepts a ticket that came through proxies

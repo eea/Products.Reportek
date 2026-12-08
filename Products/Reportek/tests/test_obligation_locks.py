@@ -7,6 +7,7 @@ from AccessControl.SecurityManagement import (
     noSecurityManager,
 )
 import json
+from unittest.mock import patch
 
 from zExceptions import Forbidden
 
@@ -697,6 +698,27 @@ class FrozenEnvelopeTestCase(BaseTest):
         with self.assertRaises(Forbidden) as caught:
             self.env.completeWorkitem(workitem_id)
         self.assertNotIsInstance(caught.exception, Unauthorized)
+
+    def test_a_reporter_cannot_release_or_unrelease(self):
+        """Releasing is reached through the workflow, which refuses already;
+        the methods refuse too, whoever's code calls them"""
+        self.engine.set_lock(BASEL, kind="migrated")
+        self.as_reporter()
+        for name in ("release_envelope", "unrelease_envelope"):
+            with self.subTest(action=name):
+                with self.assertRaises(Forbidden):
+                    getattr(self.env, name)()
+        self.assertFalse(self.env.released)
+
+    def test_a_manager_still_releases_and_unreleases(self):
+        self.engine.set_lock(BASEL, kind="migrated")
+        self.as_manager()
+        self.env.release_envelope()
+        self.assertEqual(self.env.released, 1)
+        # (it commits itself)
+        with patch("Products.Reportek.Envelope.transaction.commit"):
+            self.env.unrelease_envelope()
+        self.assertEqual(self.env.released, 0)
 
     def test_transitions_still_work_for_a_manager(self):
         self.engine.set_lock(BASEL, kind="migrated")

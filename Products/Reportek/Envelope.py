@@ -1017,6 +1017,7 @@ class Envelope(
     # Must also set the "View" permission on the object?
     ##################################################
 
+    @refuse_when_frozen
     def release_envelope(self):
         # no doc string - don't call this from browser
         if self.released != 1:
@@ -1047,6 +1048,7 @@ class Envelope(
     # Must also remove the "View" permission on the object?
     ##################################################
 
+    @refuse_when_frozen
     def unrelease_envelope(self):
         # no doc string - don't call this from browser
         if self.released != 0:
