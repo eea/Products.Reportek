@@ -2762,12 +2762,12 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
 
     security.declareProtected("View", "messageDialog")
 
-    def messageDialog(self, message="", action="", REQUEST=None):
+    def messageDialog(self, message="", action="", params=None, REQUEST=None):
         """displays a message dialog"""
         if action:
             # the dialog's OK goes there: only on this site
             action = RepUtils.safe_redirect_url(action, self)
-        return self.message_dialog(message=message, action=action)
+        return self.message_dialog(message=message, action=action, params=params)
 
     message_dialog = PageTemplateFile(
         os.path.join(package_home(globals()), "zpt/message_dialog.zpt")

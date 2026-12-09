@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* fix: the message dialog of ReportekEngine (messageDialog) shows again;
+        add tests
 * security: BDR, the registry API renames an organisation folder only with
         POST (update_organisation_name), as it creates one; the registries
         must call it with POST; add tests
