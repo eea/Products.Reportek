@@ -1,3 +1,5 @@
+/*jslint browser: true */
+/*global window */
 /* On a page of the site with frames that show HTML that is not the site's
  * (RepUtils.framed_page_frame): a frame takes the height its page says. */
 (function () {

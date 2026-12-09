@@ -1,3 +1,5 @@
+/*jslint browser: true */
+/*global window, ResizeObserver */
 /* In a page shown in a frame of a page of the site (RepUtils.framed_page):
  * tells the page around it its height, and opens the links the user clicks
  * in that page, not in the frame. */
@@ -39,9 +41,10 @@
   var JAVASCRIPT_URL = /^\s*javascript:/i;
 
   function clickedLink(event) {
-    return event.target && event.target.closest
-      ? event.target.closest("a[href]")
-      : null;
+    if (event.target && event.target.closest) {
+      return event.target.closest("a[href]");
+    }
+    return null;
   }
 
   document.addEventListener(
@@ -80,7 +83,8 @@
     } catch (error) {
       // run as it is
     }
-    // in the global scope, as a javascript: link
-    (0, eval)(code);
+    // in the global scope, as a javascript: link (an indirect eval)
+    var globalEval = eval;
+    globalEval(code);
   });
 })();
