@@ -25,7 +25,10 @@ class WorkflowRoleCheckWarningTest(BaseTest):
         self.assertIsNone(self.engine.workflow_role_check_warning())
 
     def test_a_warning_when_relaxed(self):
-        for mode in (constants.WORKFLOW_ROLE_CHECK_LOG, constants.WORKFLOW_ROLE_CHECK_OFF):
+        for mode in (
+            constants.WORKFLOW_ROLE_CHECK_LOG,
+            constants.WORKFLOW_ROLE_CHECK_OFF,
+        ):
             with self.subTest(mode=mode):
                 self.engine.workflow_role_check = mode
                 warning = self.engine.workflow_role_check_warning()

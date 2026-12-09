@@ -185,7 +185,9 @@ class UpdateOrganisationNameTest(CSRFTestBase):
         form = dict(ORG_FORM, obligation_folder_name="obl", oldcompany_account="")
         for environ in ({}, CROSS_SITE):
             request = self.request("GET", form=form, **environ)
-            self.assertEqual(self.call(request), {"updated": False, "error": "use POST"})
+            self.assertEqual(
+                self.call(request), {"updated": False, "error": "use POST"}
+            )
             self.assertEqual(request.RESPONSE.getStatus(), 405)
             self.assertEqual(request.RESPONSE.getHeader("Allow"), "POST")
         self.assertEqual(company.title, "Old name")

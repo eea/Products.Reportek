@@ -135,9 +135,7 @@ class RegistryFormsTest(CSRFTestBase):
         request["AUTHENTICATED_USER"] = self.app.acl_users.getUser("registry")
         self.api.unverifyCompany.return_value = {"done": True}
         self.assertEqual(self.view(request).unverify(), '{\n  "done": true\n}')
-        self.api.unverifyCompany.assert_called_once_with(
-            "1", "registry", domain="FGAS"
-        )
+        self.api.unverifyCompany.assert_called_once_with("1", "registry", domain="FGAS")
 
     def test_importing_stocks_needs_a_form_post(self):
         for method, extra in (
@@ -154,9 +152,7 @@ class RegistryFormsTest(CSRFTestBase):
         request.file = Mock(filename="stocks.json", read=Mock(return_value=b"[]"))
         self.api.baseUrl = "http://registry"
         self.api.do_api_request.return_value.json.return_value = {"imported": 0}
-        self.assertEqual(
-            json.loads(self.view(request).stock_export()), {"imported": 0}
-        )
+        self.assertEqual(json.loads(self.view(request).stock_export()), {"imported": 0})
         self.assertEqual(
             self.api.do_api_request.call_args[0][0], "http://registry/stocks/import"
         )
