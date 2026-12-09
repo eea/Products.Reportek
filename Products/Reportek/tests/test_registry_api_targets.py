@@ -108,7 +108,7 @@ class RegistryAPIPermissionTest(CSRFTestBase):
 
     def test_rename(self):
         form = dict(self.FORM, account_uid="company1", oldcompany_account="")
-        request = self.request("GET", form=form)
+        request = self.request("POST", form=form)
         with self.as_user_without_permissions():
             result = json.loads(
                 OrgCollections(self.app, request).update_organisation_name()
@@ -154,7 +154,7 @@ class RegistryAPIPermissionTest(CSRFTestBase):
             oldcompany_account="old_company",
             organisation_name="Renamed",
         )
-        request = self.request("GET", form=form)
+        request = self.request("POST", form=form)
         result = json.loads(
             OrgCollections(self.app, request).update_organisation_name()
         )

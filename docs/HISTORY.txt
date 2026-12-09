@@ -3,6 +3,9 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: BDR, the registry API renames an organisation folder only with
+        POST (update_organisation_name), as it creates one; the registries
+        must call it with POST; add tests
 * security: a file the virus scanner could not scan is refused unless
         CLAMAV_FAIL_MODE is open; add tests
 * security: the "back" link of the page to add a hyperlink in a released

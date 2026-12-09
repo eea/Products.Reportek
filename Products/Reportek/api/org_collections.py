@@ -18,13 +18,20 @@ from .organisations import (
 class OrgCollections(BrowserView):
     """Organisation colls management view, specific for BDR Registry colls"""
 
+    def _refuse_unless_post(self, answer):
+        """The answer to a request that is not a POST, or None for a POST."""
+        if self.request.method == "POST":
+            return None
+        self.request.RESPONSE.setHeader("Content-Type", "application/json")
+        self.request.RESPONSE.setStatus(405)
+        self.request.RESPONSE.setHeader("Allow", "POST")
+        return json.dumps(answer)
+
     def create_organisation_folder(self):
         """Create an organisation folder"""
-        if self.request.method != "POST":
-            self.request.RESPONSE.setHeader("Content-Type", "application/json")
-            self.request.RESPONSE.setStatus(405)
-            self.request.RESPONSE.setHeader("Allow", "POST")
-            return json.dumps({"success": False, "error": "use POST"})
+        refused = self._refuse_unless_post({"success": False, "error": "use POST"})
+        if refused:
+            return refused
         protect(self.request)
         self.request.RESPONSE.setHeader("Content-Type", "application/json")
         country_code = self.request.form.get("country_code")
@@ -75,7 +82,9 @@ class OrgCollections(BrowserView):
 
     def update_organisation_name(self):
         """Update the title of the organisation folder"""
-        # european.cache.registry calls it with GET
+        refused = self._refuse_unless_post({"updated": False, "error": "use POST"})
+        if refused:
+            return refused
         protect(self.request)
         self.request.RESPONSE.setHeader("Content-Type", "application/json")
         updated = False

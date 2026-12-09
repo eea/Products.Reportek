@@ -179,12 +179,26 @@ class UpdateOrganisationNameTest(CSRFTestBase):
     def call(self, request):
         return json.loads(OrgCollections(self.app, request).update_organisation_name())
 
+    def test_get_is_refused(self):
+        self.login_as_registry()
+        company = self.add_collections("obl", "de", "company1", title="Old name")
+        form = dict(ORG_FORM, obligation_folder_name="obl", oldcompany_account="")
+        for environ in ({}, CROSS_SITE):
+            request = self.request("GET", form=form, **environ)
+            self.assertEqual(self.call(request), {"updated": False, "error": "use POST"})
+            self.assertEqual(request.RESPONSE.getStatus(), 405)
+            self.assertEqual(request.RESPONSE.getHeader("Allow"), "POST")
+        self.assertEqual(company.title, "Old name")
+
     def test_cache_registry_request(self):
-        # requests.get(url, params=params, auth=auth)
-        form = dict(ORG_FORM, oldcompany_account="")
-        request = self.request("GET", form=form)
-        self.assertEqual(self.call(request), {"updated": False})
-        self.assertEqual(request.RESPONSE.getStatus(), 200)
+        # requests.post(url, params=params, auth=auth): the values in the
+        # query string, the body empty
+        self.login_as_registry()
+        company = self.add_collections("obl", "de", "company1", title="Old name")
+        form = dict(ORG_FORM, obligation_folder_name="obl", oldcompany_account="")
+        request = self.request("POST", QUERY_STRING=urlencode(form))
+        self.assertEqual(self.call(request), {"updated": True})
+        self.assertEqual(company.title, "Company 1")
         self.assertExempt(request)
 
     def test_bdr_registry_request(self):
@@ -199,14 +213,19 @@ class UpdateOrganisationNameTest(CSRFTestBase):
         company = self.add_collections("obl", "de", "company1", title="Old name")
         company.manage_changeCollection = Mock()
         form = dict(ORG_FORM, obligation_folder_name="obl", oldcompany_account="")
-        result = self.call(self.request("GET", form=form))
+        result = self.call(self.request("POST", form=form))
         self.assertEqual(result, {"updated": True})
         company.manage_changeCollection.assert_called_once_with(title="Company 1")
 
-    def test_browser_get_needs_the_token(self):
-        request = self.request("GET", form=ORG_FORM, **CROSS_SITE)
+    def test_browser_post_needs_the_token(self):
+        request = self.request("POST", form=ORG_FORM, **CROSS_SITE)
         with self.assertRaises(Forbidden):
             self.call(request)
+
+    def test_browser_post_with_the_token(self):
+        form = dict(ORG_FORM, _authenticator=self.token())
+        request = self.request("POST", form=form, **CROSS_SITE)
+        self.assertEqual(self.call(request), {"updated": False})
 
 
 class ManageOwnershipTest(CSRFTestBase):
