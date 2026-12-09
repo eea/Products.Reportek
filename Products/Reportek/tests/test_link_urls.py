@@ -1,5 +1,6 @@
 """Hyperlinks and referrals link only to safe URLs."""
 
+import re
 import unittest
 from unittest.mock import Mock
 
@@ -9,7 +10,9 @@ from Products.Reportek import RepUtils
 from Products.Reportek.Hyperlink import ReportHyperlink, manage_addHyperlink
 from Products.Reportek.Referral import Referral
 
+from .common import BaseTest, ConfigureReportek
 from .test_workflow_roles import WorkflowTestBase
+from .utils import create_temp_reposit
 
 
 class LinkURLTest(unittest.TestCase):
@@ -118,3 +121,31 @@ class HyperlinkRDFTest(WorkflowTestBase):
             '<File rdf:about="http://example.com/a?b=&quot;x&quot;&amp;c=&lt;d&gt;">',
             chunk,
         )
+
+
+class AddHyperlinkFormTest(BaseTest, ConfigureReportek):
+    """The page to add a hyperlink, in a released envelope: its "back" link
+    goes to the envelope, whatever the request says it came from."""
+
+    def afterSetUp(self):
+        super().afterSetUp()
+        self._cleanup_temp_reposit = create_temp_reposit()
+        self.createStandardDependencies()
+        self.createStandardCollection()
+        self.envelope = self.createStandardEnvelope()
+        self.envelope.released = 1
+
+    def beforeTearDown(self):
+        self._cleanup_temp_reposit()
+
+    def test_back_to_the_envelope(self):
+        request = self.envelope.REQUEST
+        for referer in ("https://elsewhere.example/page", "javascript:alert(1)", None):
+            with self.subTest(referer=referer):
+                if referer is None:
+                    request.environ.pop("HTTP_REFERER", None)
+                else:
+                    request.environ["HTTP_REFERER"] = referer
+                page = self.envelope.manage_addHyperlinkForm()
+                links = re.findall(r'<a href="([^"]*)">back</a>', page)
+                self.assertEqual(links, [self.envelope.absolute_url()])

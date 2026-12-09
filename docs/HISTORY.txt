@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the "back" link of the page to add a hyperlink in a released
+        envelope goes to the envelope; add tests
 * fix: BDR, importing stocks answers with JSON; add tests
 * security: BDR, the changes made from the registry pages (locking down or
         unlocking the old collection of a company, unverifying, approving or
