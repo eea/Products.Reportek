@@ -1,5 +1,5 @@
 """The virus scan: a virus is refused; a file that could not be scanned is
-accepted or refused as CLAMAV_FAIL_MODE says, and logged either way."""
+refused, or accepted only if CLAMAV_FAIL_MODE is open, and logged either way."""
 
 import io
 import os
@@ -121,10 +121,28 @@ class ScanTest(unittest.TestCase):
         av.scan(upload())
         self.logger.error.assert_not_called()
 
-    def test_an_unknown_mode_is_open(self):
-        self.mode("whatever")
+    def test_the_default_is_closed(self):
         self.answer(clamd.ConnectionError("refused"))
-        self.av.scan(upload())
+        with patch.dict(os.environ, clear=False):
+            os.environ.pop("CLAMAV_FAIL_MODE", None)
+            with self.assertRaises(UploadValidationException):
+                self.av.scan(upload())
+            with self.assertRaises(UploadValidationException):
+                self.av.scan(upload(b"x" * 1001))
+        self.assertIn("refused", self.logged())
+
+    def test_an_unknown_mode_is_closed(self):
+        self.answer(clamd.ConnectionError("refused"))
+        for mode in ("whatever", "", "opened", "false"):
+            self.mode(mode)
+            with self.assertRaises(UploadValidationException, msg=mode):
+                self.av.scan(upload())
+
+    def test_only_open_accepts_a_file_not_scanned(self):
+        self.answer(clamd.ConnectionError("refused"))
+        for mode in ("open", " Open "):
+            self.mode(mode)
+            self.av.scan(upload())
 
     def test_the_file_is_rewound(self):
         self.answer(CLEAN)

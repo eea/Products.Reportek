@@ -3,6 +3,8 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: a file the virus scanner could not scan is refused unless
+        CLAMAV_FAIL_MODE is open; add tests
 * security: the "back" link of the page to add a hyperlink in a released
         envelope goes to the envelope; add tests
 * fix: BDR, importing stocks answers with JSON; add tests

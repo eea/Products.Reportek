@@ -9,8 +9,9 @@ from Products.Reportek.exceptions import UploadValidationException
 
 logger = logging.getLogger(__name__)
 
-# What happens to a file that could not be scanned: "open" accepts it, "closed"
-# refuses the upload; either way it is logged
+# What happens to a file that could not be scanned: "closed" (the default)
+# refuses the upload, "open" accepts it; either way it is logged. Any other
+# value counts as closed.
 FAIL_OPEN = "open"
 FAIL_CLOSED = "closed"
 # clamd's own limit (StreamMaxLength, MaxFileSize) in the deployed ClamAV
@@ -18,8 +19,8 @@ DEFAULT_MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024
 
 
 def fail_mode():
-    mode = os.environ.get("CLAMAV_FAIL_MODE", FAIL_OPEN).strip().lower()
-    return FAIL_CLOSED if mode == FAIL_CLOSED else FAIL_OPEN
+    mode = os.environ.get("CLAMAV_FAIL_MODE", FAIL_CLOSED).strip().lower()
+    return FAIL_OPEN if mode == FAIL_OPEN else FAIL_CLOSED
 
 
 class AVService(SimpleItem):
