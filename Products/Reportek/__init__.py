@@ -399,6 +399,22 @@ def startup(context):
 
     transaction.commit()
 
+    warn_of_the_workflow_role_check(app)
+
+
+def warn_of_the_workflow_role_check(app):
+    """Log a warning at startup while the roles of the users acting on
+    workflow steps are not enforced."""
+    try:
+        engine = getattr(app, constants.ENGINE_ID, None)
+        warning = engine.workflow_role_check_warning() if engine is not None else None
+    except Exception:
+        # only a warning: never what stops the site from starting
+        logger.exception("Could not check the workflow role check of the engine")
+        return
+    if warning:
+        logger.warning(warning)
+
 
 registerMultiPlugin(ReportekUserFactoryPlugin.meta_type)
 if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR:

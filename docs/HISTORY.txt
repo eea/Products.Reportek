@@ -3,6 +3,9 @@ Changelog
 
 101.6-dev0 - (unreleased)
 ---------------------------
+* security: the properties page of ReportekEngine and the log at startup
+        warn while the roles of users acting on workflow steps are not
+        enforced; add tests
 * fix: the message dialog of ReportekEngine (messageDialog) shows again;
         add tests
 * security: BDR, the registry API renames an organisation folder only with

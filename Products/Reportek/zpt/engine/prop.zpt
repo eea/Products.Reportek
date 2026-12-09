@@ -53,6 +53,8 @@
         </fieldset>
         <fieldset>
             <legend i18n:translate="">Workflow</legend>
+            <p class="important-msg" tal:define="warning here/workflow_role_check_warning"
+               tal:condition="warning" tal:content="warning" />
             <p class="form-help" i18n:translate="">
                 <strong><label for="workflow_role_check" i18n:translate="">Check the roles of users acting on workflow steps</label></strong>
                 <select id="workflow_role_check" name="workflow_role_check"

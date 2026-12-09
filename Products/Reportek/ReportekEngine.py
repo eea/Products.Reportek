@@ -502,6 +502,22 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         # The closing date is a reporting day: it ends when the day does.
         return bool(open_until and now > open_until.latestTime())
 
+    security.declareProtected(view_management_screens, "workflow_role_check_warning")
+
+    @zpublish(False)
+    def workflow_role_check_warning(self):
+        """What to warn of while the roles of the users acting on workflow
+        steps are not enforced, or None."""
+        mode = self.workflow_role_check
+        if mode == constants.WORKFLOW_ROLE_CHECK_ENFORCE:
+            return None
+        return (
+            "The roles of users acting on workflow steps are not enforced"
+            " (workflow role check: %s): a user without a step's roles can"
+            " still act on it. Set it to Enforce once the QA service accounts"
+            " are listed." % mode
+        )
+
     security.declarePublic("lock_closed_since")
 
     @staticmethod
