@@ -15,6 +15,7 @@ setup(
     author="European Environment Agency: DIS1 P-Team",
     author_email="eea-edw-c-team-alerts@googlegroups.com",
     url="https://github.com/eea/Products.Reportek",
+    keywords="EEA Reportek Zope Reportnet CDR BDR environmental reporting",
     python_requires=">=3.8",
     classifiers=[
         "Framework :: Zope :: 5",
