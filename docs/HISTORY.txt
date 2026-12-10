@@ -1,6 +1,9 @@
 Changelog
 =========
 
+102.1-dev0 - (unreleased)
+---------------------------
+
 102.0 - (2026-12-10)
 --------------------
 * security: the properties page of ReportekEngine and the log at startup
