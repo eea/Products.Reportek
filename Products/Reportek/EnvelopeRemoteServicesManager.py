@@ -27,15 +27,18 @@ remote systems (GDEM, UNS, etc.)
 
 """
 
+import html
 import logging
 import re
+import secrets
 
 import plone.protect.interfaces
 import transaction
-from AccessControl import ClassSecurityInfo
+from AccessControl import ClassSecurityInfo, Unauthorized
 
 # Zope imports
 from AccessControl.class_init import InitializeClass
+from zExceptions import NotFound
 from zope.interface import alsoProvides
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
@@ -43,16 +46,22 @@ from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 # Product specific imports
 from Products.Reportek import RepUtils
 from Products.Reportek.constants import (
+    ENGINE_ID,
     CONTENT_TYPE_HTML,
     CONTENT_TYPE_XML,
     METATYPE_DOCUMENT,
-    QAREPOSITORY_ID,
 )
+from Products.Reportek import qa
 from Products.Reportek.Document import Document
 from Products.Reportek.exceptions import EnvelopeReleasedException
 from Products.Reportek.permissions import change_envelopes
 
 logger = logging.getLogger("Reportek")
+
+# the output of the QA scripts a user last ran, in the session of the user,
+# until the frame of the page that shows it loads it (as note_text):
+# (token, content type, output)
+QA_RESULT_KEY = "reportek_qa_result"
 
 
 class EnvelopeRemoteServicesManager:
@@ -169,12 +178,52 @@ class EnvelopeRemoteServicesManager:
         """Returns a list of QA script labels
         which can be manually run against the contained XML files
         """
-        return getattr(self, QAREPOSITORY_ID).canRunQAOnFiles(
-            self.objectValues(METATYPE_DOCUMENT)
-        )
+        return qa.can_run_qa_on_files(self, self.objectValues(METATYPE_DOCUMENT))
 
     security.declareProtected("View", "note")
     note = PageTemplateFile("zpt/envelope/note", globals())
+
+    @staticmethod
+    def _is_published(REQUEST, name):
+        """Whether the method name is the one the request publishes, not one
+        a page calls."""
+        return getattr(REQUEST.get("PUBLISHED", None), "__name__", None) == name
+
+    def _qa_result_frame(self, REQUEST, content_type, output):
+        """Keep the output of the QA scripts the user ran in the session of
+        the user, in place of the one before, and return the frame that shows
+        it (qa_result)."""
+        token = secrets.token_urlsafe(16)
+        REQUEST.SESSION.set(
+            QA_RESULT_KEY, (token, content_type or CONTENT_TYPE_HTML, output)
+        )
+        return RepUtils.framed_page_frame(
+            self,
+            "%s/qa_result?token=%s" % (self.absolute_url(), token),
+            title="QA result",
+        )
+
+    security.declareProtected("View", "qa_result")
+
+    def qa_result(self, token="", REQUEST=None):
+        """The output of QA scripts the user ran, as the page the frame of
+        the page of their result shows."""
+        kept = REQUEST.SESSION.get(QA_RESULT_KEY, None)
+        if not kept or not secrets.compare_digest(str(token), kept[0]):
+            raise NotFound("This QA result has expired, run the QA again.")
+        # shown once, as the page of the result
+        REQUEST.SESSION.set(QA_RESULT_KEY, None)
+        _, content_type, output = kept
+        response = REQUEST.RESPONSE
+        if content_type.startswith(CONTENT_TYPE_HTML):
+            start, end = RepUtils.framed_page(self, self.absolute_url() + "/")
+            RepUtils.set_framed_page_headers(response)
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", "replace")
+            return start + output + end
+        response.setHeader("Content-Type", content_type)
+        RepUtils.set_file_security_headers(response, content_type)
+        return output
 
     security.declareProtected("View", "runQAScript")
 
@@ -185,7 +234,12 @@ class EnvelopeRemoteServicesManager:
         displayed in a temporary page or, in case 'return_inline' is not
         false, the result is a string
         """
-        l_qa_app = getattr(self, QAREPOSITORY_ID).getQAApplication()
+        # only when the engine allows it (qa_return_inline), ignored if not
+        engine = getattr(self, ENGINE_ID, None)
+        return_inline = return_inline not in (0, "0", "", None, False) and bool(
+            getattr(engine, "qa_return_inline", False)
+        )
+        l_qa_app = qa.get_qa_application(self)
         if not l_qa_app:
             if return_inline:
                 return "System error."
@@ -193,23 +247,31 @@ class EnvelopeRemoteServicesManager:
             REQUEST.SESSION.set("note_title", "Error")
             REQUEST.SESSION.set("note_text", "The operation could not be completed.")
             REQUEST.RESPONSE.redirect("note")
+            return
         try:
-            l_file_id, l_tmp = getattr(self, QAREPOSITORY_ID)._runQAScript(
-                p_file_url, p_script_id
-            )
+            l_file_id, l_tmp = qa.run_qa_script(self, p_file_url, p_script_id)
             if not l_tmp:
                 REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
                 REQUEST.SESSION.set("note_title", "Error")
                 REQUEST.SESSION.set(
                     "note_text",
                     """QA Service returned an empty result running """
-                    """script_id: {}, for file: {}.""".format(p_script_id, p_file_url),
+                    """script_id: {}, for file: {}.""".format(
+                        html.escape(p_script_id), html.escape(p_file_url)
+                    ),
                 )
                 REQUEST.RESPONSE.redirect("note")
             else:
                 if return_inline:
+                    if self._is_published(REQUEST, "runQAScript"):
+                        # the output, on a page of its own
+                        content_type = l_tmp[0] or CONTENT_TYPE_HTML
+                        REQUEST.RESPONSE.setHeader("Content-Type", content_type)
+                        RepUtils.set_file_security_headers(
+                            REQUEST.RESPONSE, content_type
+                        )
                     return l_tmp[1].data
-                REQUEST.SESSION.set("note_content_type", l_tmp[0])
+                REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
                 if l_file_id != "xml":
                     REQUEST.SESSION.set(
                         "note_title", "QA result for file %s" % l_file_id
@@ -224,10 +286,15 @@ class EnvelopeRemoteServicesManager:
                     """option within your browser to save the """
                     """validation results.""",
                 )
-                REQUEST.SESSION.set("note_text", l_tmp[1].data)
+                REQUEST.SESSION.set(
+                    "note_text",
+                    self._qa_result_frame(REQUEST, l_tmp[0], l_tmp[1].data),
+                )
                 REQUEST.RESPONSE.redirect("note")
+        except Unauthorized:
+            raise
         except Exception as err:
-            l_err = str(err).replace("<", "&lt;")
+            l_err = html.escape(str(err))
             if return_inline:
                 msg = (
                     """The operation could not be completed because """
@@ -255,7 +322,7 @@ class EnvelopeRemoteServicesManager:
         This function assumes that all qa results have the same
         content type: 'text/html'
         """
-        l_qa_app = getattr(self, QAREPOSITORY_ID).getQAApplication()
+        l_qa_app = qa.get_qa_application(self)
 
         # extract the file ids and scripts from the REQUEST
         l_files_dict = {}
@@ -269,16 +336,17 @@ class EnvelopeRemoteServicesManager:
                 "The quality assessment operation could not be completed.",
             )
             REQUEST.RESPONSE.redirect("note")
+            return
 
         try:
             l_res = []
             for l_file, l_scripts in list(l_files_dict.items()):
                 l_file_id = l_file.split("/")[-1]
-                l_res.append("<h2>QA results for file %s</h2><hr />" % l_file_id)
+                l_res.append(
+                    "<h2>QA results for file %s</h2><hr />" % html.escape(l_file_id)
+                )
                 for l_script in l_scripts:
-                    l_f, l_d = getattr(self, QAREPOSITORY_ID)._runQAScript(
-                        l_file, l_script
-                    )
+                    l_f, l_d = qa.run_qa_script(self, l_file, l_script)
                     l_res.append(l_d[1].data)
 
             REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
@@ -290,9 +358,14 @@ class EnvelopeRemoteServicesManager:
                  Please use the "<em>File >> Save As</em>" option within\
                   your browser to save the validation results.',
             )
-            REQUEST.SESSION.set("note_text", " ".join(l_res))
+            REQUEST.SESSION.set(
+                "note_text",
+                self._qa_result_frame(REQUEST, CONTENT_TYPE_HTML, " ".join(l_res)),
+            )
             REQUEST.RESPONSE.redirect("note")
 
+        except Unauthorized:
+            raise
         except Exception:
             REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
             REQUEST.SESSION.set("note_title", "Error in QA service")
@@ -345,13 +418,17 @@ class EnvelopeRemoteServicesManager:
                         l_key = str(schema)
                         if l_key in l_res:
                             l_res[l_key].append(
-                                parse_uri(docu.absolute_url(), http_res)
+                                parse_uri(RepUtils.service_url(docu), http_res)
                             )
                         else:
-                            l_res[l_key] = [parse_uri(docu.absolute_url(), http_res)]
+                            l_res[l_key] = [
+                                parse_uri(RepUtils.service_url(docu), http_res)
+                            ]
         # add the envelope 'xml' method for each obligation
         for l_dataflow in self.dataflow_uris:
-            l_res[l_dataflow] = [parse_uri(self.absolute_url(), http_res) + "/xml"]
+            l_res[l_dataflow] = [
+                parse_uri(RepUtils.service_url(self), http_res) + "/xml"
+            ]
         return l_res
 
     security.declareProtected("Use OpenFlow", "triggerApplication")
@@ -366,7 +443,8 @@ class EnvelopeRemoteServicesManager:
         # if something goes wrong
         return l_res
 
-    security.declareProtected("Use OpenFlow", "triggerApplicationPayload")
+    # not called by any client; the QA results come through forwardState
+    security.declarePrivate("triggerApplicationPayload")
 
     def triggerApplicationPayload(self, p_workitem_id, payload=None, REQUEST=None):
         """Triggers remote applications"""
@@ -456,31 +534,6 @@ class EnvelopeRemoteServicesManager:
             REQUEST.RESPONSE.setHeader("Content-Type", "text/plain")
             REQUEST.RESPONSE.write(("0" + str(err)).encode("utf-8"))
             return "0"
-
-    security.declareProtected(change_envelopes, "fetchFile")
-
-    def fetchFile(self, p_location="", p_file_name="", REQUEST=None):
-        """Grabbs a file from a certain location and uploads it as
-        Report Document
-        """
-        l_file, l_content_type = RepUtils.utGrabFromUrl(p_location)
-        if l_file is None:
-            if REQUEST is not None:
-                return self.messageDialog(
-                    message="Error fetching the file at: " + p_location + "!",
-                    action=self.absolute_url(),
-                )
-            return 0
-        if hasattr(self, p_file_name):
-            self.manage_delObjects(p_file_name)
-        self.manage_addDocument(
-            id=p_file_name, file=l_file, content_type=l_content_type
-        )
-        if REQUEST is not None:
-            return self.messageDialog(
-                message="File successfully fetched!",
-                action=self.absolute_url(),
-            )
 
     security.declareProtected("View", "getXMLFiles")
 

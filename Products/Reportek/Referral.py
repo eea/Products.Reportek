@@ -34,6 +34,7 @@ from zExceptions import Forbidden
 from AccessControl.class_init import InitializeClass
 from OFS.role import RoleManager
 from OFS.SimpleItem import SimpleItem
+from ZPublisher import zpublish
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek.BaseDelivery import BaseDelivery
@@ -63,6 +64,7 @@ def manage_addReferral(
     REQUEST=None,
 ):
     """Add a new Referral object with id *id*."""
+    RepUtils.check_link_url(referral_url)
     locks = self.active_locks()
     if locks:
         raise Forbidden(
@@ -176,6 +178,14 @@ class Referral(
         return firstseg[0].strip()
 
     # declared in BaseDelivery too, but that class is never initialized
+    security.declareProtected("View", "safe_referral_url")
+
+    @zpublish(False)
+    def safe_referral_url(self):
+        """The URL for the link, empty when it is not a safe one."""
+        url = self.referral_url
+        return url if RepUtils.is_safe_link_url(url) else ""
+
     security.declareProtected("View", "rdf")
 
     security.declareProtected("View", "index_html")
@@ -243,6 +253,7 @@ class Referral(
         REQUEST=None,
     ):
         """Manage the edited values"""
+        RepUtils.check_link_url(referral_url)
         self.title = title
         self.referral_url = referral_url
         try:
@@ -287,6 +298,7 @@ class Referral(
         REQUEST=None,
     ):
         """Manage the edited values"""
+        RepUtils.check_link_url(referral_url)
         if title is not None:
             self.title = title
         if referral_url is not None:

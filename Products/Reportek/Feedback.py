@@ -29,8 +29,10 @@ Feedback objects are sub-objects of Report Envelopes.
 
 # $Id$
 
+import html as html_module
 import json
 import logging
+import re
 import tempfile
 from io import StringIO
 
@@ -149,8 +151,11 @@ def manage_addFeedback(
         if not isinstance(file, list):
             file = [file]
 
+        engine = getattr(self, constants.ENGINE_ID, None)
         for f in file:
             filename = RepUtils.getFilename(f.filename)
+            if engine is not None:
+                engine.AVService.scan(f, filename=filename)
             add_OfsBlobFile(ob, filename, f)
 
     self._setObject(id, ob)
@@ -236,6 +241,83 @@ def manage_addManualQAFeedback(
             message="The Feedback %s was successfully created!" % id,
             action=self.absolute_url(),
         )
+
+
+# Feedback text is compiled as a page template so that its i18n markup is
+# translated. A page template runs code only through the namespaces of the
+# template engine (tal, metal, i18n and meta, all under
+# http://xml.zope.org/namespaces/): text that could reach them is shown as it
+# is, everything else (the namespaces of reported data included) is compiled.
+_TEMPLATE_NAMESPACE = re.compile(
+    r"xml\.zope\.org/namespaces|genshi\.edgewall\.org", re.I
+)
+# the prefixes the engine binds to its namespaces without a declaration
+_TEMPLATE_PREFIXES = frozenset({"tal", "metal", "meta"})
+_I18N_PREFIX = "i18n"
+# i18n attributes that only name messages; the others hold expressions
+_MESSAGE_ATTRIBUTES = frozenset(
+    {
+        "translate",
+        "name",
+        "domain",
+        "attributes",
+        "comment",
+        "ignore",
+        "ignore-attributes",
+    }
+)
+_NOT_IN_A_NAME = r"(?<![\w.:-])"
+_PREFIXED_ATTRIBUTE = re.compile(_NOT_IN_A_NAME + r"([\w.-]+):([\w.-]+)\s*=")
+_PREFIXED_ELEMENT = re.compile(r"</?([\w.-]+):")
+_XMLNS = re.compile(_NOT_IN_A_NAME + r"xmlns(?::[\w.-]+)?\s*=", re.I)
+_XMLNS_DECLARATION = re.compile(
+    _NOT_IN_A_NAME + r"""xmlns(?::[\w.-]+)?\s*=\s*("[^"]*"|'[^']*'|[^\s>"']+)""",
+    re.I,
+)
+# data-tal-content and the like, when the engine's data attributes are on
+_DATA_ATTRIBUTE = re.compile(_NOT_IN_A_NAME + r"data-(?:tal|metal|i18n|meta)-", re.I)
+# processing instructions other than <?xml ...>, such as <?python ... ?>
+_PROCESSING_INSTRUCTION = re.compile(r"<\?(?!xml)", re.I)
+# QA scripts declare the i18n prefix with the namespace of ZCML, which the
+# template engine does not know: it would leave their messages untranslated.
+# Undeclared, the prefix is the engine's own i18n.
+_ZCML_I18N_DECLARATION = re.compile(
+    r"""\s+xmlns:i18n\s*=\s*(["'])\s*https?://namespaces\.zope\.org/i18n/?\s*\1""",
+    re.I,
+)
+
+
+def with_i18n_messages(html):
+    """html with its i18n messages for the template engine: without the ZCML
+    namespace some QA scripts declare the i18n prefix with."""
+    return _ZCML_I18N_DECLARATION.sub("", html)
+
+
+def is_safe_to_compile(html):
+    """Whether ``html`` can be compiled as a page template without running
+    anything: none of its markup reaches the template engine's namespaces,
+    apart from the i18n attributes that name messages.
+    """
+    if _PROCESSING_INSTRUCTION.search(html) or _DATA_ATTRIBUTE.search(html):
+        return False
+    for prefix in _PREFIXED_ELEMENT.findall(html):
+        prefix = prefix.lower()
+        if prefix in _TEMPLATE_PREFIXES or prefix == _I18N_PREFIX:
+            return False
+    declarations = _XMLNS_DECLARATION.findall(html)
+    if len(declarations) != len(_XMLNS.findall(html)):
+        return False
+    for value in declarations:
+        # the template engine decodes character references in the URI
+        if _TEMPLATE_NAMESPACE.search(html_module.unescape(value)):
+            return False
+    for prefix, name in _PREFIXED_ATTRIBUTE.findall(html):
+        prefix = prefix.lower()
+        if prefix in _TEMPLATE_PREFIXES:
+            return False
+        if prefix == _I18N_PREFIX and name.lower() not in _MESSAGE_ATTRIBUTES:
+            return False
+    return True
 
 
 @implementer(IFeedback, IFeedbackHistory)
@@ -551,6 +633,7 @@ class ReportFeedback(
     def manage_uploadAttFeedback(self, file_id="", file="", REQUEST=None):
         """Replace the content of an existing attachment"""
         file_ob = self._getOb(file_id)
+        self.getEngine().AVService.scan(file, filename=file_id)
         with file_ob.data_file.open("wb") as f:
             for chunk in RepUtils.iter_file_data(file):
                 f.write(chunk)
@@ -572,8 +655,11 @@ class ReportFeedback(
 
     def renderFeedbacktext(self):
         feedbacktext = ensure_text(self.feedbacktext)
+        source = with_i18n_messages(feedbacktext)
+        if not is_safe_to_compile(source):
+            return feedbacktext
         pt = ZopePageTemplate(self.id + "_tmp")
-        pt.write(feedbacktext)
+        pt.write(source)
         try:
             result = pt.__of__(self)()
         except Exception:
@@ -585,6 +671,29 @@ class ReportFeedback(
             )
         return result
 
+    security.declareProtected("View", "feedback_frame")
+
+    @zpublish(False)
+    def feedback_frame(self):
+        """The frame the HTML of the feedback is shown in on its page."""
+        return RepUtils.framed_page_frame(
+            self, self.absolute_url() + "/framed_content", title="Feedback"
+        )
+
+    security.declareProtected("View", "framed_content")
+
+    def framed_content(self, REQUEST):
+        """The HTML of the feedback, as the page its frame shows (in BDR with
+        the messages translated)."""
+        if self.getEngine().getDeploymentType() == "BDR":
+            text = ensure_text(self.renderFeedbacktext())
+        else:
+            text = ensure_text(self.feedbacktext)
+        # its links as on the page of the feedback
+        start, end = RepUtils.framed_page(self, self.absolute_url() + "/")
+        RepUtils.set_framed_page_headers(REQUEST.RESPONSE)
+        return start + text + end
+
     security.declareProtected("View", "compileFeedbacktext")
 
     def compileFeedbacktext(self, REQUEST):
@@ -593,8 +702,9 @@ class ReportFeedback(
         """
         response = REQUEST.RESPONSE
         response.setHeader("Content-type", self.content_type)
-        # fixme: loop chunk of data to display, not all at once
-        response.write(ensure_text(self.feedbacktext))
+        RepUtils.set_file_security_headers(response, self.content_type)
+        # the publisher encodes it with the charset of the type
+        return ensure_text(self.feedbacktext)
 
     @zpublish(False)
     def getActivityDetails(self, p_attribute):

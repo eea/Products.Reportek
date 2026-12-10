@@ -437,18 +437,27 @@ reportek.utils.fcs = {
                 "width": "20%",
                 "targets": 4,
                 "render": function (data, type, full) {
-                  var result = "N/A";
-                  var locked = false;
-                  if (data) {
-                    result = "<a class='test_button' href='";
-                    if (full.locked === true) {
-                      result += "unlockCompany?company_id=" + full.company_id + "&old_collection_id=" + full.oldcompany_account + "&country_code=" + full.country_code + "&domain=" + full.domain + "&user=" + full.user + "&came_from=" + window.location.href + "'>Unlock</a><br/>";
-                    } else {
-                      result += "lockDownCompany?company_id=" + full.company_id + "&old_collection_id=" + full.oldcompany_account + "&country_code=" + full.country_code + "&domain=" + full.domain + "&user=" + full.user + "&came_from=" + window.location.href + "'>Lockdown</a><br/>";
-                    }
-                    return result;
+                  if (!data) {
+                    return "N/A";
                   }
-                  return result;
+                  // a form posted with the token of the page
+                  var form = $("<form method='post' class='lockdown-form'></form>")
+                    .attr("action", full.locked === true ? "unlockCompany" : "lockDownCompany");
+                  var fields = {
+                    "company_id": full.company_id,
+                    "old_collection_id": full.oldcompany_account,
+                    "country_code": full.country_code,
+                    "domain": full.domain,
+                    "user": full.user,
+                    "came_from": window.location.href,
+                    "_authenticator": $("#approval-table").data("authenticator")
+                  };
+                  $.each(fields, function (name, value) {
+                    form.append($("<input type='hidden'/>").attr("name", name).attr("value", "" + value));
+                  });
+                  form.append($("<button type='submit' class='test_button'></button>")
+                    .text(full.locked === true ? "Unlock" : "Lockdown"));
+                  return form.prop("outerHTML");
                 }
               }
             ],

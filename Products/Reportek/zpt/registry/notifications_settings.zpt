@@ -30,6 +30,8 @@
 
     <h2 i18n:translate="">Add email</h2>
     <form method="post" id="add-email-form">
+      <input type="hidden" name="_authenticator"
+             tal:attributes="value here/@@authenticator/token" />
       <div class="form-group">
         <label class="question" for="fname" i18n:translate="">First name *</label>
         <input id="fname" type="text" name="fname" size="35" />
@@ -82,6 +84,8 @@
             </td>
             <td>
               <form method="post">
+                <input type="hidden" name="_authenticator"
+                       tal:attributes="value here/@@authenticator/token" />
                 <input type="hidden" name="email" tal:attributes="value user/mail" />
                 <input type="submit" name="del.btn" value="Delete" i18n:attributes="value btn-delete"/>
               </form>

@@ -22,9 +22,11 @@ from dataclasses import dataclass
 from urllib.parse import urlencode, urljoin, urlparse, urlunparse, parse_qsl
 
 import requests
+import transaction
 from AccessControl import ClassSecurityInfo
 from AccessControl.class_init import InitializeClass
 from OFS.Cache import Cacheable
+from zExceptions import Redirect
 from persistent import Persistent
 
 try:
@@ -55,6 +57,9 @@ from Products.Reportek.config import DEPLOYMENT_BDR, REPORTEK_DEPLOYMENT
 from Products.Reportek.constants import ECAS_ID
 
 LOG = logging.getLogger("Products.Reportek.ReportekCASPlugin")
+# on a request: the URL of its page without the CAS ticket, to send the
+# browser to after the login (redirect_without_ticket)
+TICKET_REDIRECT = "_reportek_cas_ticket_redirect"
 CAS_CACHE_PREFIX = os.environ.get("CAS_CACHE_PREFIX", "reportek:cas")
 
 # Ranked EU Login authentication levels.  Only these can be compared against
@@ -151,6 +156,33 @@ def _strip_ticket(url):
     return urlunparse(parsed._replace(query=urlencode(query)))
 
 
+def _is_page_navigation(request):
+    """Whether a browser asks for a page to show: Sec-Fetch-Mode navigate,
+    or, from a browser that does not send it, HTML accepted."""
+    header = getattr(request, "getHeader", None)
+    if header is None:
+        return False
+    mode = (header("Sec-Fetch-Mode") or "").strip().lower()
+    if mode:
+        return mode == "navigate"
+    return "text/html" in (header("Accept") or "").lower()
+
+
+def redirect_without_ticket(event):
+    """IPubAfterTraversal subscriber: after a login with the ticket in the URL
+    of a page (marked by ReportekCASPlugin._markTicketRedirect), send the
+    browser to the page without it, before the page is published (once, with
+    the login of the session)."""
+    other = getattr(event.request, "other", None) or {}
+    url = other.get(TICKET_REDIRECT)
+    if not url:
+        return
+    # the redirect aborts the transaction: keep what the login wrote (the
+    # mapping of the user, internalMapping)
+    transaction.commit()
+    raise Redirect(url)
+
+
 def _text(element):
     return element.text if element is not None else None
 
@@ -226,6 +258,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
     sessionMappingTimeout = 3600
     acceptAnyProxy = False
     allowedProxyChains = ()
+    allowedServiceHosts = ()
 
     _properties = (
         {"id": "serviceUrl", "label": "Service URL", "type": "string", "mode": "w"},
@@ -329,7 +362,15 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         },
         {
             "id": "allowedProxyChains",
-            "label": "Allowed proxy chains",
+            "label": "Allowed proxy chains (a line each: the URLs of the "
+            "proxies, as CAS lists them, separated by spaces)",
+            "type": "lines",
+            "mode": "w",
+        },
+        {
+            "id": "allowedServiceHosts",
+            "label": "Allowed service hosts, without the default port (when "
+            "Service URL is empty)",
             "type": "lines",
             "mode": "w",
         },
@@ -547,6 +588,8 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
                     self._clearRevocation(session_id)
                 if self.useSession:
                     session.set(self.CAS_ASSERTION, assertion)
+                    # the session keeps the login: the ticket can go
+                    self._markTicketRedirect(request, ticket)
             else:
                 LOG.warning(
                     "CAS assertion validated but no session data could be created"
@@ -692,7 +735,25 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             LOG.warning("CAS proxy ticket validation failed", exc_info=True)
             return False, None
 
+    def _checkServiceHost(self, service):
+        """When the service is taken from the request (no serviceUrl), a ticket
+        is checked only for a service on one of the hosts of
+        allowedServiceHosts, when it has any: the request could name another
+        host. The hosts are compared as written in URLs, without the default
+        port (bdr.eionet.europa.eu, localhost:8080)."""
+        if self.serviceUrl:
+            return
+        hosts = {
+            h.strip().lower() for h in (self.allowedServiceHosts or ()) if h.strip()
+        }
+        if not hosts:
+            return
+        host = (urlparse(service or "").netloc or "").lower()
+        if host not in hosts:
+            raise ValueError("CAS service on a host that is not allowed: %r" % host)
+
     def validateServiceTicket(self, service, ticket, proxy=False):
+        self._checkServiceHost(service)
         client = self._cas_client(service=service, validation=True)
         if proxy:
             client.url_suffix = "proxyValidate"
@@ -701,10 +762,61 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         LOG.debug("CAS validation response user=%r attributes=%r", user, attributes)
         if not user:
             raise ValueError("CAS server did not validate ticket")
+        # a proxy ticket (proxyValidate, laxValidate): from the proxies allowed
+        self._checkProxyChain(self._proxy_chain(response), ticket)
         self._validateAuthenticationLevel(attributes or {})
         pgt = self._retrievePgt(pgtiou) if pgtiou else None
         principal = self._principal_from_cas(user, attributes or {}, pgt)
         return ReportekCASAssertion(principal)
+
+    @staticmethod
+    def _proxy_chain(response):
+        """The proxies a proxy ticket went through, as the CAS server lists
+        them (cas:proxies, the last proxy first); none for a service ticket."""
+        root = ElementTree.fromstring(response)
+        for success in root.iter():
+            if success.tag.split("}")[-1] != "authenticationSuccess":
+                continue
+            for element in success:
+                if element.tag.split("}")[-1] == "proxies":
+                    return tuple(
+                        proxy.text.strip()
+                        for proxy in element
+                        if proxy.tag.split("}")[-1] == "proxy"
+                        and proxy.text
+                        and proxy.text.strip()
+                    )
+        return ()
+
+    def _checkProxyChain(self, chain, ticket=""):
+        """A ticket that came through proxies is accepted only when any proxy
+        is (acceptAnyProxy) or when its chain is one of allowedProxyChains:
+        a line each, the URLs of the proxies as the CAS server lists them,
+        separated by spaces. A proxy ticket (PT-) the CAS server lists no
+        proxies for is a ticket from proxies that are not known."""
+        if self.acceptAnyProxy:
+            return
+        if not chain:
+            if not str(ticket or "").startswith("PT-"):
+                return
+            LOG.warning(
+                "CAS proxy ticket refused: the CAS server listed no proxies "
+                "for it (acceptAnyProxy is off)"
+            )
+            raise ValueError("CAS proxy ticket without a proxy chain")
+        allowed = {
+            tuple(line.split())
+            for line in (self.allowedProxyChains or ())
+            if line and line.strip()
+        }
+        if tuple(chain) in allowed:
+            return
+        LOG.warning(
+            "CAS proxy ticket refused: proxy chain %r is not one of "
+            "allowedProxyChains (acceptAnyProxy is off)",
+            " ".join(chain),
+        )
+        raise ValueError("CAS proxy chain not allowed: %r" % (chain,))
 
     def _parse_validation_response(self, response):
         root = ElementTree.fromstring(response)
@@ -825,6 +937,26 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             query = request.get("QUERY_STRING", "")
             service = _strip_ticket("%s?%s" % (url, query) if query else url)
         return service if raw else service
+
+    def _markTicketRedirect(self, request, ticket):
+        """After a login with a service ticket in the URL of a page a browser
+        shows (a GET or HEAD navigation), mark the request to be sent to that
+        URL without the ticket (redirect_without_ticket): it does not stay in
+        the address bar, the history or the Referer of what follows (single
+        logout ends the session of a ticket). Not for the proxy tickets of
+        services, which keep no session."""
+        if not str(ticket or "").startswith("ST-"):
+            return
+        method = (request.get("REQUEST_METHOD") or "GET").upper()
+        if method not in ("GET", "HEAD") or not _is_page_navigation(request):
+            return
+        url = request.get("ACTUAL_URL") or request.get("URL") or ""
+        if not url:
+            return
+        query = request.get("QUERY_STRING", "")
+        request.set(
+            TICKET_REDIRECT, _strip_ticket("%s?%s" % (url, query) if query else url)
+        )
 
     def getProxyCallbackUrl(self):
         return (

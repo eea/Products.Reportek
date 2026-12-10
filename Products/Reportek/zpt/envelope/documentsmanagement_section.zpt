@@ -70,7 +70,7 @@
           </td>
           <td><a title="Hyperlink" tal:attributes="href string:${item/id}/manage_editHyperlinkForm" tal:content="item/id" i18n:attributes="title" /></td>
           <td style="white-space:nowrap" tal:define="has_permission python:SecurityManager.checkPermission('View', item)">
-            <a tal:attributes="title item/hyperlinkurl; href item/hyperlinkurl"><img src="++resource++images/link.gif" width="16" height="16" alt="icon" i18n:attributes="alt alt-icon"/></a>
+            <a tal:attributes="title item/hyperlinkurl; href item/safe_hyperlinkurl"><img src="++resource++images/link.gif" width="16" height="16" alt="icon" i18n:attributes="alt alt-icon"/></a>
             <tal:block tal:condition="has_permission">
               <tal:block tal:condition="item/isRestricted" i18n:translate="">(Limited)</tal:block>
             </tal:block>

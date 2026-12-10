@@ -5,9 +5,15 @@ import re
 import xmltodict
 from .base_admin import BaseAdmin
 from plone.memoize.ram import global_cache
+from plone.protect import CheckAuthenticator
+from zExceptions import Forbidden
 
 from Products.Reportek.constants import CONTENT_TYPE_JSON, ENGINE_ID
-from Products.Reportek.RepUtils import fix_json_from_id, replace_keys
+from Products.Reportek.RepUtils import (
+    fix_json_from_id,
+    replace_keys,
+    safe_redirect_url,
+)
 
 logger = logging.getLogger("Reportek")
 
@@ -21,6 +27,8 @@ class SatelliteRegistryManagement(BaseAdmin):
         api = None
         domain = self.request.form.get("domain", "FGAS")
         if self.request.method == "POST":
+            # the forms of the pages carry the token
+            CheckAuthenticator(self.request)
             api = self.get_api()
             if not api:
                 return None
@@ -350,6 +358,7 @@ class SatelliteRegistryManagement(BaseAdmin):
             return json.dumps(sync_logs, indent=2)
 
     def unverify(self):
+        self._check_form_post()
         details = {}
         if self.request.get("id"):
             api = self.get_api()
@@ -407,6 +416,7 @@ class SatelliteRegistryManagement(BaseAdmin):
         return json.dumps(json_dummy, indent=2)
 
     def stock_export(self):
+        self._check_form_post()
         api = self.get_api()
         if not api:
             return None
@@ -419,8 +429,16 @@ class SatelliteRegistryManagement(BaseAdmin):
             files={"file": (filename, self.request.file.read())},
             headers={"Authorization": api.token},
         )
-        if response:
-            return response.json()
+        try:
+            answer = response.json() if response else None
+        except ValueError:
+            answer = None
+        if answer is None:
+            # not reached, refused, or not a JSON answer
+            self.request.response.setStatus(502)
+            answer = {"error": "The registry did not import the file."}
+        self.request.response.setHeader("Content-Type", CONTENT_TYPE_JSON)
+        return json.dumps(answer, indent=2)
 
     def get_companies_json(self):
         api = self.get_api()
@@ -517,6 +535,12 @@ class SatelliteRegistryManagement(BaseAdmin):
                 self.lockedCompany(company_id, old_collection_id, country_code, domain)
             )
 
+    def _check_form_post(self):
+        """Only a form of the site, posted with its token, changes anything."""
+        if self.request.method != "POST":
+            raise Forbidden("This action needs a form posted from the site.")
+        CheckAuthenticator(self.request)
+
     def lockDownCompany(
         self,
         company_id,
@@ -526,6 +550,7 @@ class SatelliteRegistryManagement(BaseAdmin):
         user,
         came_from,
     ):
+        self._check_form_post()
         api = self.get_api()
         if not api:
             return None
@@ -536,7 +561,9 @@ class SatelliteRegistryManagement(BaseAdmin):
             str(company_id), old_collection_id, country_code, domain, user
         )
         if came_from:
-            return self.request.response.redirect(came_from)
+            return self.request.response.redirect(
+                safe_redirect_url(came_from, self.context)
+            )
 
     def unlockCompany(
         self,
@@ -547,6 +574,7 @@ class SatelliteRegistryManagement(BaseAdmin):
         user,
         came_from,
     ):
+        self._check_form_post()
         api = self.get_api()
         if not api:
             return None
@@ -556,4 +584,6 @@ class SatelliteRegistryManagement(BaseAdmin):
             str(company_id), old_collection_id, country_code, domain, user
         )
         if came_from:
-            return self.request.response.redirect(came_from)
+            return self.request.response.redirect(
+                safe_redirect_url(came_from, self.context)
+            )

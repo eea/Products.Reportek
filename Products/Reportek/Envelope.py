@@ -27,6 +27,8 @@ Envelopes are the basic container objects and are analogous to directories.
 
 $Id$"""
 
+import ast
+import builtins
 import json
 import logging
 import os
@@ -40,6 +42,7 @@ import transaction
 import xlwt
 from AccessControl import ClassSecurityInfo, Unauthorized
 from AccessControl.class_init import InitializeClass
+from AccessControl.requestmethod import requestmethod
 from AccessControl.Permissions import delete_objects, view_management_screens
 from AccessControl.SecurityManagement import getSecurityManager
 from App.Common import package_home
@@ -47,7 +50,7 @@ from DateTime import DateTime
 from DateTime.interfaces import SyntaxError
 from OFS.role import RoleManager
 from plone.protect.interfaces import IDisableCSRFProtection
-from zExceptions import Forbidden
+from zExceptions import BadRequest, Forbidden
 from zipstream import ZIP_DEFLATED, ZipStream
 from zope.component import getMultiAdapter
 from zope.event import notify
@@ -92,6 +95,7 @@ from Products.Reportek.RepUtils import (
     get_zip_cache,
     parse_uri,
     refuse_when_frozen,
+    safe_redirect_url,
 )
 from Products.Reportek.vocabularies import REPORTING_PERIOD_DESCRIPTION
 from Products.Reportek.permissions import (
@@ -100,14 +104,20 @@ from Products.Reportek.permissions import (
     audit_envelopes,
     change_envelopes,
     change_feedback,
+    manage_openflow,
     release_envelopes,
 )
 
 from .constants import (
     ENGINE_ID,
     METATYPE_BLOB_FILE,
+    METATYPE_DOCUMENT,
     METATYPE_ENVELOPE,
+    METATYPE_FEEDBACK,
+    METATYPE_HYPERLINK,
     WORKFLOW_ENGINE_ID,
+    WORKFLOW_ROLE_CHECK_ENFORCE,
+    WORKFLOW_ROLE_CHECK_OFF,
 )
 from .exceptions import InvalidPartOfYear
 
@@ -382,6 +392,47 @@ class Envelope(
     def manage_delObjects(self, ids=None, REQUEST=None):
         """Delete the named objects, unless the envelope is frozen"""
         return super().manage_delObjects(ids or [], REQUEST)
+
+    # what a user publishes to remove a file of the envelope: delete it, move
+    # it away (cut and paste, WebDAV MOVE), rename it, copy another over it
+    # (WebDAV COPY or MOVE with Overwrite)
+    USER_REMOVALS = (
+        "manage_delObjects",
+        "manage_pasteObjects",
+        "manage_renameObject",
+        "manage_renameObjects",
+        "DELETE",
+        "MOVE",
+        "COPY",
+    )
+
+    # what a user may remove; the workitems (the workflow and its history)
+    # are for managers
+    USER_REMOVABLE = (METATYPE_DOCUMENT, METATYPE_HYPERLINK, METATYPE_FEEDBACK)
+    # the files of the envelope
+    FILE_META_TYPES = (METATYPE_DOCUMENT, METATYPE_HYPERLINK)
+
+    def _delObject(self, id, dp=1, suppress_events=False):
+        # every removal of a file ends here, whichever way it was asked for;
+        # the applications and services that remove files are not checked
+        request = getattr(self, "REQUEST", None)
+        published = request.get("PUBLISHED") if hasattr(request, "get") else None
+        if getattr(published, "__name__", None) in self.USER_REMOVALS:
+            child = self._getOb(id, None)
+            meta_type = getattr(child, "meta_type", None)
+            if meta_type not in self.USER_REMOVABLE and not self._manages_workflow():
+                raise Unauthorized("Only managers may remove this.")
+            self._check_active_for_me("delete files", refuse_released=True)
+        return super()._delObject(id, dp=dp, suppress_events=suppress_events)
+
+    def _setObject(self, id, object, roles=None, user=None, set_owner=1, **kw):
+        # every file added ends here (uploads, conversions, copies, a file
+        # replaced by another of the same name)
+        if getattr(object, "meta_type", None) in self.FILE_META_TYPES:
+            self._check_file_edit("add files", transfer=True)
+        return super()._setObject(
+            id, object, roles=roles, user=user, set_owner=set_owner, **kw
+        )
 
     security.declareProtected(change_envelopes, "manage_cutObjects")
     security.declareProtected(change_envelopes, "manage_copyObjects")
@@ -924,11 +975,11 @@ class Envelope(
 
         ping_argument = "delete" if delete else "create"
         # the main uri - the rdf listing everything inside
-        uris = [self.absolute_url() + "/rdf"]
+        uris = [RepUtils.service_url(self) + "/rdf"]
         innerObjsByMetatype = self._getObjectsForContentRegistry()
         # ping CR for inner uris
         uris.extend(
-            o.absolute_url()
+            RepUtils.service_url(o)
             for objs in list(innerObjsByMetatype.values())
             for o in objs
         )
@@ -968,6 +1019,7 @@ class Envelope(
     # Must also set the "View" permission on the object?
     ##################################################
 
+    @refuse_when_frozen
     def release_envelope(self):
         # no doc string - don't call this from browser
         if self.released != 1:
@@ -998,6 +1050,7 @@ class Envelope(
     # Must also remove the "View" permission on the object?
     ##################################################
 
+    @refuse_when_frozen
     def unrelease_envelope(self):
         # no doc string - don't call this from browser
         if self.released != 0:
@@ -1071,6 +1124,9 @@ class Envelope(
                         and obl_process.absolute_url(1) != self.process_path
                         and self.status != "complete"
                     ):
+                        # restarting the workflow ends the current step,
+                        # whoever works on it: as the form offers it
+                        self._check_workflow_sync()
                         self.setProcess(obl_process.absolute_url(1))
                         begin_act = obl_process.begin
                         wk = self.getListOfWorkitems()[-1]
@@ -1102,6 +1158,32 @@ class Envelope(
                 message="The properties of %s have been changed!" % self.id,
                 action="./",
             )
+
+    def _check_workflow_sync(self):
+        """Whether the user may move the envelope to the workflow of its new
+        obligations, which ends its current step: the properties form offers
+        it to those who see the management screens, or who manage the
+        workflow. Logs or refuses as ReportekEngine.workflow_role_check says."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
+        if mode == WORKFLOW_ROLE_CHECK_OFF:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        if (
+            "Manager" in user.getRolesInContext(self)
+            or security_manager.checkPermission(manage_openflow, self)
+            or security_manager.checkPermission(view_management_screens, self)
+        ):
+            return
+        logger.warning(
+            "Workflow sync check (%s): refused for %s on %s",
+            mode,
+            user.getUserName(),
+            self.absolute_url(1),
+        )
+        if mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("You are not allowed to change the workflow.")
 
     security.declareProtected(
         permission_manage_properties_envelopes, "manage_changeEnvelope"
@@ -1156,14 +1238,55 @@ class Envelope(
     # have View access.
     ##################################################
 
+    # what can be restricted from the public or made public
+    RESTRICTABLE = (DOCUMENT_META_TYPE, FEEDBACK_META_TYPE, HYPERLINK_META_TYPE)
+
+    def _restrictable_ids(self, ids):
+        """Of the ids of objects of this envelope, those of its files
+        (documents, feedback, hyperlinks), as a list; None for none. The
+        others (workitems...) are left as they are; an id that names nothing
+        of the envelope is refused. A list may come as its Python text (a link
+        of the envelope pages: ?ids=['a.xml', 'b.xml'])."""
+        if ids is None:
+            return None
+        if isinstance(ids, str):
+            ids = self._ids_from_text(ids)
+        files = []
+        for oid in list(ids):
+            ob = self._getOb(oid, None) if isinstance(oid, str) and oid else None
+            if ob is None:
+                raise BadRequest("Not in this envelope: %r" % (oid,))
+            if getattr(ob, "meta_type", None) in self.RESTRICTABLE:
+                files.append(oid)
+        return files
+
+    @staticmethod
+    def _ids_from_text(text):
+        text = text.strip()
+        if not text.startswith("["):
+            return [text]
+        try:
+            ids = ast.literal_eval(text)
+        # (SyntaxError is DateTime's in this module); too deep or too big a
+        # text is a bad request as well
+        except (ValueError, builtins.SyntaxError, RecursionError, MemoryError):
+            raise BadRequest("Not a list of ids: %r" % (text,))
+        if not isinstance(ids, (list, tuple)) or not all(
+            isinstance(i, str) for i in ids
+        ):
+            raise BadRequest("Not a list of ids: %r" % (text,))
+        return list(ids)
+
     security.declareProtected(change_envelopes, "manage_restrict")
 
+    @refuse_when_frozen
     def manage_restrict(self, ids=None, REQUEST=None):
         """
         Restrict access to the named objects.
         Figure out what roles exist, but don't give access to
         anonymous and authenticated
         """
+        ids = self._restrictable_ids(ids)
         acquire = 0
         vr = list(self.valid_roles())
         if self.restricted:
@@ -1199,18 +1322,13 @@ class Envelope(
 
     security.declareProtected(change_envelopes, "manage_unrestrict")
 
+    @refuse_when_frozen
     def manage_unrestrict(self, ids=None, REQUEST=None):
         """
         Remove access restriction to the named objects.
         """
-        # if this is called via HTTP, the list will just be a string
-        if isinstance(ids, str):
-            l_ids = ids[1:-1].split(", ")
-            l_ids = [x[1:-1] for x in l_ids]
-        else:
-            l_ids = ids
+        l_ids = self._restrictable_ids(ids)
         process = None
-        restricted = []
         if getattr(self, "process_path"):
             process = self.unrestrictedTraverse(self.process_path)
         else:
@@ -1228,34 +1346,25 @@ class Envelope(
                 REQUEST,
             )
 
-        if process.restricted and not getSecurityManager().checkPermission(
-            view_management_screens, self
+        # in a restricted workflow only managers make files public
+        if (
+            l_ids
+            and process.restricted
+            and not getSecurityManager().checkPermission(view_management_screens, self)
         ):
-            for oid in l_ids:
-                obj = self.unrestrictedTraverse(oid)
-                m_types = [
-                    DOCUMENT_META_TYPE,
-                    FEEDBACK_META_TYPE,
-                    HYPERLINK_META_TYPE,
-                ]
-                if getattr(obj, "meta_type", None) in m_types:
-                    restricted.append(oid)
-        if restricted:
-            msg = (
-                """This is a restricted workflow, """
-                """unable to make objects public!"""
+            return error_response(
+                ValueError,
+                "This is a restricted workflow, unable to make objects public!",
+                REQUEST,
             )
-            l_ids = [oid for oid in l_ids if oid not in restricted]
-            if l_ids:
-                self._set_restrictions(l_ids, roles=[], acquire=1, permission="View")
-                msg = (
-                    """This is a restricted workflow, some object """
-                    """types restricted status have not been altered!"""
-                )
-            return error_response(ValueError, msg, REQUEST)
 
         return self._set_restrictions(
-            l_ids, roles=[], acquire=1, permission="View", REQUEST=REQUEST
+            l_ids,
+            roles=[],
+            acquire=1,
+            permission="View",
+            REQUEST=REQUEST,
+            message="The files are now public!",
         )
 
     security.declareProtected(change_envelopes, "restrict_editing_files")
@@ -1296,7 +1405,13 @@ class Envelope(
         )
 
     def _set_restrictions(
-        self, ids, roles=[], acquire=0, permission="View", REQUEST=None
+        self,
+        ids,
+        roles=[],
+        acquire=0,
+        permission="View",
+        REQUEST=None,
+        message="The files are now restricted!",
     ):
         """
         Set access to the named objects.
@@ -1320,7 +1435,7 @@ class Envelope(
             ob = self._getOb(id)
             ob.manage_permission(permission, roles=roles, acquire=acquire)
         if REQUEST is not None:
-            return self.messageDialog(message="The files are now restricted!")
+            return self.messageDialog(message=message)
 
     security.declarePublic("areRestrictions")
 
@@ -1502,6 +1617,9 @@ class Envelope(
     @refuse_when_frozen
     def manage_deleteFeedback(self, file_id="", REQUEST=None):
         """ """
+        feedback = self._getOb(file_id, None) if isinstance(file_id, str) else None
+        if getattr(feedback, "meta_type", None) != METATYPE_FEEDBACK:
+            raise BadRequest("Not a feedback of this envelope")
         self.manage_delObjects(file_id)
         REQUEST.RESPONSE.redirect(self.absolute_url())
 
@@ -1809,6 +1927,10 @@ class Envelope(
                         ),
                         action="./index_html",
                     )
+            try:
+                zip_content.check_upload_archive(zf)
+            except zip_content.ZipUploadRefused as refused:
+                return self.messageDialog(message=str(refused), action="./index_html")
 
             for name in zf.namelist():
                 zf.setcurrentfile(name)
@@ -1999,7 +2121,9 @@ class Envelope(
                         xmlChunk = []
                 elif metatype == HYPERLINK_META_TYPE:
                     try:
-                        xmlChunk.append('<File rdf:about="%s">' % o.hyperlinkurl())
+                        xmlChunk.append(
+                            '<File rdf:about="%s">' % RepUtils.xmlEncode(o.hyperlinkurl)
+                        )
                         xmlChunk.append(
                             "<rdfs:label>%s</rdfs:label>"
                             % RepUtils.xmlEncode(o.title_or_id())
@@ -2268,6 +2392,7 @@ class Envelope(
 
     security.declareProtected(change_feedback, "setAcceptTime")
 
+    @requestmethod("POST")
     def setAcceptTime(
         self, ids="", sortby="id", how="desc", qs=1, size=20, REQUEST=None
     ):
@@ -2278,17 +2403,19 @@ class Envelope(
             else:
                 k.set_accept_time(0)
         if REQUEST:
-            REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+            REQUEST.RESPONSE.redirect(self._back_url(REQUEST))
 
     security.declareProtected(change_feedback, "bulkAcceptTime")
 
+    @requestmethod("POST")
     def bulkAcceptTime(self, ids, action, REQUEST=None):
         """ """
         msg = {"info": {}, "err": {}}
 
         for k in RepUtils.utConvertLinesToList(ids):
-            doc = getattr(self, k, None)
-            if doc is None:
+            # a file of the envelope, not anything found by acquisition
+            doc = self._getOb(k, None)
+            if getattr(doc, "meta_type", None) != METATYPE_DOCUMENT:
                 msg["err"][k] = 1
             else:
                 if action == "accept":
@@ -2300,7 +2427,11 @@ class Envelope(
 
         if REQUEST:
             REQUEST.SESSION.set("msg", msg)
-            REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+            REQUEST.RESPONSE.redirect(self._back_url(REQUEST))
+
+    def _back_url(self, REQUEST):
+        """The page the user came from, if it is on this site."""
+        return safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
 
     security.declareProtected("View", "has_permission")
 

@@ -106,6 +106,28 @@ class RemoteRESTApplicationProduct(WorkflowTestCase):
             params={"EnvelopeURL": "http://nohost/col1/env1", "f": "pjson"},
         )
 
+    @patch("Products.Reportek.RemoteRESTApplication.requests")
+    def test_request_for_new_job_on_the_site_url(self, mock_requests):
+        from Products.Reportek import config
+
+        mock_requests.get.return_value = Mock(
+            status_code=200,
+            json=Mock(return_value={"jobId": 1, "jobStatus": "esriJobSubmitted"}),
+        )
+        RemoteRESTApplication(
+            "restapp",
+            "title",
+            "http://submit.url/",
+            "http://check.url/",
+            "name",
+        )
+        with patch.object(config, "REPORTEK_SITE_URL", "https://cdr.example"):
+            self.create_cepaa_set(1)
+        mock_requests.get.assert_called_once_with(
+            "http://submit.url/",
+            params={"EnvelopeURL": "https://cdr.example/col1/env1", "f": "pjson"},
+        )
+
     def test_add_application_to_zope_object(self):
         manage_addRemoteRESTApplication(
             self.apps_folder,

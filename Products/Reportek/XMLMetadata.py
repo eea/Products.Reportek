@@ -113,8 +113,12 @@ class XMLMetadata:
         restricted = "no"
         if document.isRestricted():
             restricted = "yes"
-        if inline == "true" and document.content_type == "text/xml":
-            # FIXME: Only if the user has permission to get the content
+        # the content only for those who may view the file
+        if (
+            inline == "true"
+            and document.content_type == "text/xml"
+            and getSecurityManager().checkPermission(view, document)
+        ):
             return self._document_instance(document, restricted)
         else:
             return self._document_metadata(document, restricted)

@@ -45,6 +45,32 @@
                 <input type="checkbox" name="qa_httpres" id="qa_httpres" tal:attributes="checked here/qa_httpres|nothing" size="5" /><br />
                 Check this to force sending resource URL's with http to QA service
             </p>
+            <p class="form-help" i18n:translate="">
+                <strong><label for="qa_return_inline" i18n:translate="">Allow the output of a QA script to be returned inline</label></strong>
+                <input type="checkbox" name="qa_return_inline" id="qa_return_inline" tal:attributes="checked here/qa_return_inline|nothing" /><br />
+                Check this to let runQAScript return the output of a QA script itself (return_inline), for the scripts and tools that embed it, instead of the page of its result. Opened in a browser, the output is shown in a sandbox.
+            </p>
+        </fieldset>
+        <fieldset>
+            <legend i18n:translate="">Workflow</legend>
+            <p class="important-msg" tal:define="warning here/workflow_role_check_warning"
+               tal:condition="warning" tal:content="warning" />
+            <p class="form-help" i18n:translate="">
+                <strong><label for="workflow_role_check" i18n:translate="">Check the roles of users acting on workflow steps</label></strong>
+                <select id="workflow_role_check" name="workflow_role_check"
+                        tal:define="current here/workflow_role_check">
+                    <option value="off" tal:attributes="selected python:current == 'off'" i18n:translate="">Off</option>
+                    <option value="log" tal:attributes="selected python:current == 'log'" i18n:translate="">Log only</option>
+                    <option value="enforce" tal:attributes="selected python:current == 'enforce'" i18n:translate="">Enforce</option>
+                </select><br />
+                When a user acts on a workflow step directly (a link, a form, the API), compare their roles with the step's pull and push roles; administrative actions (assign, forward, suspend, fallout...) are for managers only. Also applies to the QA service accounts below. Log only reports in the log who would be refused; Enforce refuses them.
+            </p>
+            <p class="form-help" i18n:translate="">
+                <strong><label for="qa_service_accounts" i18n:translate="">QA service accounts</label></strong>
+                <textarea id="qa_service_accounts" name="qa_service_accounts:lines" rows="3" cols="30"
+                          tal:content="python:'\n'.join(here.qa_service_accounts)"></textarea><br />
+                The accounts, one per line, the QA service delivers results with. Under the setting above, results delivered by other accounts are logged or refused; managers always may. With Enforce and no account here, only managers can deliver results.
+            </p>
         </fieldset>
         <fieldset>
             <legend i18n:translate="">RDF and XML Export</legend>
@@ -368,6 +394,7 @@
                 <label for='clam_max_file_size' i18n:translate=""><strong>Maximum file size</strong></label>
                 <input type="text" size="50" id="clam_max_file_size" name="clam_max_file_size"
                        tal:attributes="value here/clam_max_file_size" />
+                <br /><span i18n:translate="">Bytes, as unpacked; bigger files are not scanned. Keep it at ClamAV's own limit (StreamMaxLength, 2 GB). A file that is not scanned, also when the scanner cannot be reached, is refused, or accepted only if the CLAMAV_FAIL_MODE environment variable is open (closed is the default), and logged.</span>
             </p>
         </fieldset>
         <br/>

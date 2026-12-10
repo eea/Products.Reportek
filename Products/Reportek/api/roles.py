@@ -1,8 +1,13 @@
 import json
 
 from Products.Five import BrowserView
-import plone.protect.interfaces
-from zope.interface import alsoProvides
+from Products.Reportek.events import LocalRolesChangedEvent
+from zope.event import notify
+
+from AccessControl.Permissions import change_permissions
+
+from .csrf import protect
+from .organisations import allowed, organisation_collection
 
 
 class RolesMGMTAPI(BrowserView):
@@ -24,13 +29,19 @@ class RolesMGMTAPI(BrowserView):
             if roles:
                 obj.manage_setLocalRoles(user.getId(), list(roles))
             obj.reindexObject()
+            # what is inside no longer lists the user as allowed
+            notify(LocalRolesChangedEvent(obj, {"Owner"}))
 
     def manage_ownership(self):
         """Manage the Owner role for a user on a collection"""
-        if "IDisableCSRFProtection" in dir(plone.protect.interfaces):
-            alsoProvides(self.request, plone.protect.interfaces.IDisableCSRFProtection)
+        protect(self.request)
         self.request.RESPONSE.setHeader("Content-Type", "application/json")
         if self.request.method == "POST":
+            content_type = self.request.getHeader("Content-Type") or ""
+            if content_type.split(";")[0].strip().lower() != "application/json":
+                self.request.RESPONSE.setStatus(415)
+                error = {"title": "Error", "description": "Send JSON"}
+                return json.dumps({"message": "", "errors": [error]})
             data = json.loads(self.request.get("BODY") or "{}")
             uid = data.get("uid", "")
             obl_folder = data.get("obl_folder", "")
@@ -43,7 +54,14 @@ class RolesMGMTAPI(BrowserView):
             has_action = action and action in ["add", "remove"]
             if uid and obl_folder and country and c_folder and has_action:
                 c_path = "/".join([obl_folder, country, c_folder])
-                obj = self.context.unrestrictedTraverse(c_path, None)
+                obj = organisation_collection(
+                    self.context, obl_folder, country, c_folder
+                )
+                if obj is not None and not allowed(change_permissions, obj):
+                    self.request.RESPONSE.setStatus(403)
+                    error = {"title": "Error", "description": "Not allowed"}
+                    res["errors"].append(error)
+                    return json.dumps(res)
                 try:
                     user = self.context.acl_users.getUser(uid)
                     wrapped_user = user.__of__(self.context.acl_users)

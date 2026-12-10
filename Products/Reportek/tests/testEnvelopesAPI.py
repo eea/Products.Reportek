@@ -9,6 +9,10 @@ from Products.Reportek.api.envelopes import EnvelopesAPI
 
 from .common import BaseUnitTest
 
+# these tests are about the queries and the fields; every envelope found may
+# be viewed (see ViewCheckTest for the check of each envelope)
+VIEWABLE = patch.object(EnvelopesAPI, "_may_view", staticmethod(lambda brain: True))
+
 
 class FakeDate:
     def HTML4(self):
@@ -53,6 +57,7 @@ class FakeRequest:
         self.RESPONSE = SimpleNamespace(setHeader=lambda *args: None)
 
 
+@VIEWABLE
 class WorkflowPropertiesTest(BaseUnitTest):
     FILES = {"documents": [{"title": "a.xml"}], "errors": []}
     FEEDBACKS = {"feedbacks": [{"title": "Feedback"}]}
@@ -230,6 +235,7 @@ class WorkflowPropertiesTest(BaseUnitTest):
         )
 
 
+@VIEWABLE
 class WorkflowFiltersTest(BaseUnitTest):
     def test_the_workflow_filters_are_the_filters_that_are_not_of_the_catalog(self):
         # A filter that is neither answered by the catalog nor by a default
@@ -307,6 +313,7 @@ class ChildrenCatalog:
         return [q for q in self.queries if q["meta_type"] != "Report Envelope"]
 
 
+@VIEWABLE
 class PrefetchTest(BaseUnitTest):
     PATHS = ["/c/env%d" % i for i in range(30)]
 
@@ -402,6 +409,7 @@ class PrefetchTest(BaseUnitTest):
         self.assertEqual(self.catalog.queries, [])
 
 
+@VIEWABLE
 class QueriesOfTheApiTest(BaseUnitTest):
     def setUp(self):
         self.brains = [FakeBrain("env%d" % i, "Draft") for i in range(30)]
@@ -520,6 +528,7 @@ class SecurityCatalog(FakeCatalog):
         return [b for b in self.brains if set(b.allowed) & set(allowed)]
 
 
+@VIEWABLE
 class SecurityQueryTest(BaseUnitTest):
     PUBLIC = ["Anonymous"]
     RESTRICTED = ["Manager", "RoleA", "RoleB", "user:group-a", "user:gigel"]
@@ -604,10 +613,11 @@ class SecurityQueryTest(BaseUnitTest):
         for deployment in ("CDR", "BDR"):
             self.assertEqual(self.query(user, deployment), expected, deployment)
 
-    def test_the_other_deployments_do_not_limit_the_envelopes(self):
+    def test_the_other_deployments_limit_the_envelopes_too(self):
         user = FakeUser("gigel", ["Authenticated"], ["a-group"])
+        expected = self.query(user, "CDR")
         for deployment in ("MDR", "", "other"):
-            self.assertEqual(self.query(user, deployment), {}, deployment)
+            self.assertEqual(self.query(user, deployment), expected, deployment)
 
     def test_the_query_of_the_envelopes_has_the_allowed_roles_and_users(self):
         user = FakeUser("gigel", ["Authenticated"], ["a-group"])
@@ -617,10 +627,10 @@ class SecurityQueryTest(BaseUnitTest):
             ["Authenticated", "Anonymous", "user:gigel", "user:a-group"],
         )
 
-    def test_the_query_of_the_envelopes_is_not_limited_on_other_deployments(self):
+    def test_the_query_of_the_envelopes_is_limited_on_other_deployments(self):
         user = FakeUser("gigel", ["Authenticated"], ["a-group"])
         self.titles(user, "MDR")
-        self.assertNotIn("allowedRolesAndUsers", self.catalog.queries[0])
+        self.assertIn("allowedRolesAndUsers", self.catalog.queries[0])
 
     def test_the_query_of_the_envelopes_is_limited_on_bdr(self):
         user = FakeUser("gigel", ["Authenticated"], ["a-group"])
@@ -728,6 +738,7 @@ class FakeEngine:
         return self.ecas if path == "/acl_users/eCas" else default
 
 
+@VIEWABLE
 class RegistryMiddlewareTest(BaseUnitTest):
     """The access that the registry middleware gives, which BDR also asks."""
 
@@ -820,7 +831,64 @@ class RegistryMiddlewareTest(BaseUnitTest):
         self.assertEqual(self.titles("CDR"), ["a1", "a3"])
         self.assertEqual(self.middleware.asked, [])
 
-    def test_other_deployments_are_not_limited_nor_ask_the_registry(self):
+    def test_other_deployments_are_limited_but_do_not_ask_the_registry(self):
         self.middleware.paths["paths"] = ["c/a2"]
-        self.assertEqual(self.titles("MDR"), ["a1", "a2", "a3", "a4"])
+        self.assertEqual(self.titles("MDR"), ["a1", "a3"])
         self.assertEqual(self.middleware.asked, [])
+
+
+class ViewCheckTest(BaseUnitTest):
+    """The index narrows the search, each envelope found is checked: the
+    index is not kept up to date everywhere when local roles change."""
+
+    def brain(self, name, allowed=("Anonymous",), viewable=True, broken=False):
+        brain = RestrictedBrain(name, list(allowed))
+        envelope = SimpleNamespace(viewable=viewable)
+
+        def get_object():
+            if broken:
+                raise KeyError(name)
+            return envelope
+
+        brain.getObject = get_object
+        return brain
+
+    def search(self, brains, deployment="CDR", access=None):
+        view = EnvelopesAPI(SimpleNamespace(), None)
+        security = SimpleNamespace(
+            getUser=lambda: FakeUser("gigel", ["Authenticated"], []),
+            checkPermission=lambda permission, obj: obj.viewable,
+        )
+        with patch.object(envelopes, "REPORTEK_DEPLOYMENT", deployment), patch.object(
+            envelopes, "getSecurityManager", return_value=security
+        ), patch.object(EnvelopesAPI, "get_middleware_access", return_value=access):
+            found = view.search_envelopes(SecurityCatalog(brains), {})
+        return [b.id for b in found]
+
+    def test_an_envelope_the_user_may_no_longer_view_is_left_out(self):
+        brains = [
+            self.brain("still_allowed"),
+            self.brain("revoked", viewable=False),
+        ]
+        for deployment in ("CDR", "BDR", "MDR"):
+            self.assertEqual(self.search(brains, deployment), ["still_allowed"])
+
+    def test_an_envelope_that_cannot_be_loaded_is_left_out(self):
+        brains = [self.brain("ok"), self.brain("gone", broken=True)]
+        self.assertEqual(self.search(brains), ["ok"])
+
+    def test_envelopes_of_the_registry_middleware_are_checked_too(self):
+        middleware = SimpleNamespace(authorizedUser=lambda *args, **kw: True)
+        brains = [
+            self.brain("company", allowed=["Owner"]),
+            self.brain("other", allowed=["Owner"], viewable=False),
+        ]
+        found = self.search(brains, "BDR", access=(middleware, "ecas", {}))
+        self.assertEqual(found, ["company"])
+
+    def test_too_many_results_are_not_loaded(self):
+        brains = [self.brain("e%d" % i, broken=True) for i in range(4)]
+        with patch.object(EnvelopesAPI, "MAX_RESULTS", 3):
+            found = self.search(brains)
+        # all of them, unchecked: the caller answers that there are too many
+        self.assertEqual(len(found), 4)

@@ -34,7 +34,12 @@ from OFS.SimpleItem import SimpleItem
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek import constants
-from Products.Reportek.RepUtils import cleanup_id, generate_id, getFilename
+from Products.Reportek.RepUtils import (
+    cleanup_id,
+    generate_id,
+    getFilename,
+    safe_redirect_url,
+)
 from Products.Reportek.constants import METATYPE_FEEDBACK_COMMENT
 
 __version__ = "$Rev$"[6:-2]
@@ -103,7 +108,9 @@ class CommentItem(ObjectManager, SimpleItem, PropertyManager):
                         "%s/comment_edit" % self.absolute_url()
                     )
             if REQUEST:
-                return REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+                return REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
         else:
             raise Unauthorized(
                 "You are not authorized\
@@ -286,7 +293,9 @@ class CommentsManager:
         """Deletes a comment."""
         self.manage_delObjects([id])
         if REQUEST:
-            return REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+            return REQUEST.RESPONSE.redirect(
+                safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+            )
 
     def showDateTime(self, date):
         """@param date: a DateTime object

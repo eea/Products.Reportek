@@ -38,11 +38,11 @@ import traceback
 from copy import deepcopy
 from datetime import datetime
 from gzip import GzipFile
+from html import escape as html_escape
 from io import IOBase
 from pathlib import Path
-from urllib.request import FancyURLopener
 
-from zExceptions import Forbidden
+from zExceptions import BadRequest, Forbidden
 from AccessControl.ImplPython import rolesForPermissionOn
 from AccessControl.SecurityInfo import ModuleSecurityInfo
 from AccessControl.SecurityManagement import (
@@ -64,6 +64,7 @@ from ZPublisher import zpublish
 from ZPublisher.Iterators import IUnboundStreamIterator
 
 from Products.Five import BrowserView
+from Products.Reportek import config
 from Products.Reportek.config import XLS_HEADINGS, ZIP_CACHE_PATH
 from Products.Reportek.constants import DEFAULT_CATALOG
 from Products.Reportek.constants import REGISTRY
@@ -305,16 +306,6 @@ def asciiEncode(p_value):
         return ""
 
 
-def utRead(file):
-    """Open file on local or remote system."""
-    if "http" in file:
-        opener = FancyURLopener()
-        f = opener.open(file)
-    else:
-        f = open(file, "rb+")
-    return f
-
-
 def utf8Encode(p_str):
     """encodes a string to UTF-8"""
     return p_str.encode("utf8")
@@ -456,20 +447,6 @@ def utSortByMethod(p_obj_list, p_attr, p_date, p_sort_order=0):
     return list(map(operator.getitem, l_temp, (-2,) * len(l_temp)))
 
 
-def utGrabFromUrl(p_url):
-    """Takes a file from a remote server"""
-    from urllib.request import URLopener
-
-    try:
-        l_opener = URLopener()
-        l_file = l_opener.open(p_url)
-        ctype = l_file.headers["Content-Type"]
-        l_opener.close()
-        return (l_file.read(), ctype)
-    except Exception:
-        return (None, "text/x-unknown-content-type")
-
-
 def parse_template(template, dict={}):
     """Make some text from a template file."""
     if dict is not None:
@@ -480,6 +457,39 @@ def parse_template(template, dict={}):
         except (TypeError, ValueError, KeyError) as error:
             logger.exception(error)
             raise Exception("An error occurred while generating this file")
+
+
+def safe_redirect_url(url, context, default=None):
+    """``url`` if it stays on this site, otherwise ``default`` (the URL of
+    ``context``).
+
+    Relative paths are kept; absolute http(s) URLs only on the host of the
+    request. Anything else (other hosts, ``//host`` or more slashes,
+    backslashes, other schemes) gives ``default``.
+    """
+    from urllib.parse import urlsplit
+
+    if default is None:
+        default = context.absolute_url()
+    if not isinstance(url, str):
+        return default
+    url = url.strip()
+    if not url or "\\" in url or any(ord(c) < 32 for c in url):
+        return default
+    # browsers read any number of leading slashes as the start of a host
+    if url.startswith("//"):
+        return default
+    parts = urlsplit(url)
+    if not parts.scheme and not parts.netloc:
+        return url
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return default
+    request = getattr(context, "REQUEST", None)
+    site = (request.get("SERVER_URL") if request is not None else "") or ""
+    site_host = urlsplit(site or context.absolute_url()).netloc
+    if site_host and parts.netloc.lower() == site_host.lower():
+        return url
+    return default
 
 
 def utGetTemp():
@@ -559,6 +569,219 @@ def temporary_named_copy(source_file):
     return tmp_file
 
 
+def check_file_edit(obj, action):
+    """For a file of an envelope: the envelope's check of a reporter's action
+    that changes it (see EnvelopeInstance._check_file_edit). Nothing for a
+    file outside an envelope."""
+    from Acquisition import aq_inner, aq_parent
+
+    parent = aq_parent(aq_inner(obj))
+    check = getattr(parent, "_check_file_edit", None)
+    if check is not None:
+        check(action)
+
+
+LINK_SCHEMES = ("http", "https", "ftp", "ftps", "mailto")
+_SCHEME = re.compile(r"^([a-z][a-z0-9+.\-]*):")
+
+
+def is_safe_link_url(url):
+    """Whether a link that a user gives may be shown as a link: a relative
+    URL or one with a scheme of LINK_SCHEMES (not javascript:, data: ...)."""
+    if not isinstance(url, str):
+        return False
+    # browsers ignore these when they read the scheme
+    bare = "".join(c for c in url if ord(c) > 32 and ord(c) != 127).lower()
+    match = _SCHEME.match(bare)
+    if match is None:
+        # no scheme: relative, unless a ':' before any '/', '?' or '#'
+        return ":" not in re.split(r"[/?#]", bare, maxsplit=1)[0]
+    return match.group(1) in LINK_SCHEMES
+
+
+def check_link_url(url):
+    """Refuse a link URL that is not is_safe_link_url (an empty one is kept)."""
+    if url and not is_safe_link_url(url):
+        raise BadRequest(
+            "The link must start with http://, https://, ftp:// or mailto:"
+        )
+    return url
+
+
+# A stored file is shown by the browser as the uploader made it. One that the
+# browser could show as a page gets a sandbox, so that nothing in it acts as
+# the site with the session of the user who opens it:
+# - an XML document keeps the origin of the site, so that its same-site XSL
+#   stylesheet still loads, but nothing in it runs (no scripts, no forms) and
+#   it loads nothing from other sites: a stylesheet can read other XML of the
+#   site with the session of the user (XSLT document()) and must not be able
+#   to send it elsewhere;
+# - any other page (HTML, SVG, a type that is not one of PLAIN_CONTENT_TYPES)
+#   may run its scripts, its forms and its popups, as if on a site of its own.
+XML_DOCUMENT_POLICY = (
+    "sandbox allow-same-origin; default-src 'self';"
+    " style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+    " object-src 'none'; base-uri 'none'"
+)
+ISOLATED_PAGE_POLICY = (
+    "sandbox allow-scripts allow-forms allow-popups"
+    " allow-popups-to-escape-sandbox allow-modals allow-downloads"
+)
+
+# Types a browser does not show as a page: no policy, which would stop the
+# browser's PDF viewer.
+PLAIN_CONTENT_TYPES = frozenset(
+    (
+        "application/pdf",
+        "application/octet-stream",
+        "application/json",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/gzip",
+        "application/x-gzip",
+        "application/x-7z-compressed",
+        "application/x-rar-compressed",
+        "application/vnd.rar",
+        "application/x-tar",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.ms-access",
+        "application/rtf",
+        "application/vnd.google-earth.kmz",
+        "text/plain",
+        "text/csv",
+        "image/png",
+        "image/jpeg",
+        "image/gif",
+        "image/bmp",
+        "image/tiff",
+        "image/webp",
+    )
+)
+PLAIN_CONTENT_TYPE_PREFIXES = (
+    "application/vnd.openxmlformats-officedocument.",
+    "application/vnd.oasis.opendocument.",
+)
+XML_CONTENT_TYPES = frozenset(("text/xml", "application/xml"))
+# what browsers show as HTML, never as an XML document
+PAGE_XML_CONTENT_TYPES = frozenset(
+    ("application/xhtml+xml", "image/svg+xml", "application/vnd.wap.xhtml+xml")
+)
+_MEDIA_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$")
+
+
+def file_content_policy(content_type):
+    """The Content-Security-Policy for a stored file of this type, or None.
+
+    Browsers read a Content-Type with commas as a list and use its last type,
+    so anything but one well-formed type is treated as a page."""
+    value = (content_type or "").strip().lower()
+    media_type = value.split(";")[0].strip()
+    if "," in value or not _MEDIA_TYPE.match(media_type):
+        return ISOLATED_PAGE_POLICY
+    if media_type in PAGE_XML_CONTENT_TYPES:
+        return ISOLATED_PAGE_POLICY
+    # before the plain types: an office type can end in +xml
+    if media_type in XML_CONTENT_TYPES or media_type.endswith("+xml"):
+        return XML_DOCUMENT_POLICY
+    if media_type in PLAIN_CONTENT_TYPES or media_type.startswith(
+        PLAIN_CONTENT_TYPE_PREFIXES
+    ):
+        return None
+    return ISOLATED_PAGE_POLICY
+
+
+def set_file_security_headers(response, content_type):
+    """A stored file is sent as its type says, never guessed by the browser,
+    with the policy of file_content_policy."""
+    response.setHeader("X-Content-Type-Options", "nosniff")
+    policy = file_content_policy(content_type)
+    if policy:
+        response.setHeader("Content-Security-Policy", policy)
+
+
+# HTML that is not the site's (the output of the QA services, the HTML of a
+# feedback) is shown on a page of the site in a frame, as a page in the
+# sandbox of ISOLATED_PAGE_POLICY: its scripts run, as if on a site of their
+# own. A link the user clicks in it opens in the page.
+FRAMED_PAGE_POLICY = ISOLATED_PAGE_POLICY + " allow-top-navigation-by-user-activation"
+FRAME_SANDBOX = FRAMED_PAGE_POLICY[len("sandbox ") :]
+# the styles of the pages of the site, the HTML was made to be shown in them
+FRAMED_PAGE_STYLESHEETS = (
+    ("++resource++static/eionet/screen.css", "screen"),
+    ("++resource++static/eionet/print.css", "print"),
+    ("/styles/eionet2007.css", "screen"),
+)
+
+
+def _site_url(context):
+    return context.getPhysicalRoot().absolute_url()
+
+
+def framed_page(context, base_url):
+    """The start and the end of the page that shows HTML in a frame
+    (framed_page_frame), the HTML goes between them. Its links are relative
+    to base_url, as on the page the HTML was shown in before."""
+    site = _site_url(context)
+    links = "".join(
+        '<link rel="stylesheet" type="text/css" href="{}" media="{}" />'.format(
+            html_escape(href if href.startswith("/") else site + "/" + href),
+            media,
+        )
+        for href, media in FRAMED_PAGE_STYLESHEETS
+    )
+    start = (
+        "<!DOCTYPE html>\n"
+        '<html><head><meta charset="utf-8" />'
+        '<base href="{base}" />{links}'
+        # the HTML is as high as it is, in the frame
+        "<style>body {{ padding: 0; }} #workarea {{ margin: 0;"
+        " min-height: 0 !important; height: auto !important; }}</style>"
+        '</head><body class="fullscreen framed-page"><div id="workarea">'
+    ).format(base=html_escape(base_url), links=links)
+    end = (
+        '</div><script type="text/javascript" src="{}"></script></body></html>'
+    ).format(html_escape(site + "/++resource++static/framed_page.js"))
+    return start, end
+
+
+def set_framed_page_headers(response):
+    response.setHeader("Content-Type", "text/html; charset=utf-8")
+    response.setHeader("X-Content-Type-Options", "nosniff")
+    response.setHeader("Content-Security-Policy", FRAMED_PAGE_POLICY)
+
+
+def framed_page_frame(context, src, title="Content"):
+    """The frame, for a page of the site, that shows the framed_page at src.
+    It takes the height of the page it shows."""
+    return (
+        '<iframe class="framed-page" src="{src}" sandbox="{sandbox}"'
+        ' title="{title}" style="width: 100%; height: 600px; border: 0;">'
+        "</iframe>"
+        '<script type="text/javascript" src="{script}"></script>'
+    ).format(
+        src=html_escape(src),
+        sandbox=FRAME_SANDBOX,
+        title=html_escape(title),
+        script=html_escape(
+            _site_url(context) + "/++resource++static/framed_page_host.js"
+        ),
+    )
+
+
+def service_url(obj):
+    """The URL of obj for the services Reportek calls (QA, converters): on
+    config.REPORTEK_SITE_URL when it is set, not on the host the request
+    names (its Host header), which a service would then call."""
+    # a method of an object (the xml of an envelope): that of the object
+    if inspect.ismethod(obj):
+        return "%s/%s" % (service_url(obj.__self__), obj.__name__)
+    if not config.REPORTEK_SITE_URL:
+        return obj.absolute_url()
+    return config.REPORTEK_SITE_URL + obj.absolute_url_path()
+
+
 def http_response_with_file(
     request, response, data_file, content_type, file_size, file_mtime
 ):
@@ -592,6 +815,8 @@ def http_response_with_file(
                     response.setHeader("Last-Modified", rfc1123_date(file_mtime))
                     response.setHeader("Content-Type", content_type)
                     response.setHeader("Content-Length", file_size)
+                    # a cache keeps the headers it has unless told others
+                    set_file_security_headers(response, content_type)
                     response.setStatus(304)
                     data_file.close()
                     return ""
@@ -599,6 +824,7 @@ def http_response_with_file(
         response.setHeader("Last-Modified", rfc1123_date(file_mtime))
         response.setHeader("Content-Type", content_type)
         response.setHeader("Content-Length", file_size)
+        set_file_security_headers(response, content_type)
     except BaseException:
         data_file.close()
         raise

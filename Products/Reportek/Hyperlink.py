@@ -26,10 +26,12 @@ from App.ImageFile import ImageFile
 from DateTime import DateTime
 from OFS.PropertyManager import PropertyManager
 from OFS.SimpleItem import SimpleItem
+from ZPublisher import zpublish
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek import RepUtils
 from Products.Reportek.CatalogAware import CatalogAware
+from Products.Reportek.constants import METATYPE_HYPERLINK
 from Products.Reportek.RepUtils import refuse_when_frozen
 from Products.Reportek.permissions import change_envelopes
 
@@ -47,6 +49,7 @@ manage_addHyperlinkForm = PageTemplateFile("zpt/hyperlink/add", globals())
 @refuse_when_frozen
 def manage_addHyperlink(self, id="", title="", hyperlinkurl="", REQUEST=None):
     """Add hyperlink as a file to a folder."""
+    RepUtils.check_link_url(hyperlinkurl)
     # generate id from the release date
     # Normally, there can only be one hyperlink for a release
     if not id:
@@ -77,7 +80,7 @@ def manage_addHyperlink(self, id="", title="", hyperlinkurl="", REQUEST=None):
 class ReportHyperlink(CatalogAware, SimpleItem, PropertyManager):
     """A Hyperlink allows indexing and conversions."""
 
-    meta_type = "Report Hyperlink"
+    meta_type = METATYPE_HYPERLINK
     icon = "++resource++images/hyperlink.gif"
 
     # what management options are there?
@@ -122,6 +125,20 @@ class ReportHyperlink(CatalogAware, SimpleItem, PropertyManager):
     def size(self):
         return ""
 
+    def _updateProperty(self, id, value):
+        # the properties forms (ZMI) store the URL too
+        if id == "hyperlinkurl":
+            RepUtils.check_link_url(value)
+        return super()._updateProperty(id, value)
+
+    security.declareProtected("View", "safe_hyperlinkurl")
+
+    @zpublish(False)
+    def safe_hyperlinkurl(self):
+        """The URL for the link, empty when it is not a safe one."""
+        url = self.hyperlinkurl
+        return url if RepUtils.is_safe_link_url(url) else ""
+
     security.declareProtected(change_envelopes, "manage_editHyperlink")
 
     def manage_editHyperlink(
@@ -133,6 +150,8 @@ class ReportHyperlink(CatalogAware, SimpleItem, PropertyManager):
         REQUEST=None,
     ):
         """Edits the properties."""
+        RepUtils.check_file_edit(self, "change files")
+        RepUtils.check_link_url(hyperlinkurl)
         self.title = title
         self.hyperlinkurl = hyperlinkurl
         if applyRestriction:

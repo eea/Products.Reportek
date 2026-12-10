@@ -1,6 +1,119 @@
 Changelog
 =========
 
+102.0 - (2026-12-10)
+--------------------
+* security: the properties page of ReportekEngine and the log at startup
+        warn while the roles of users acting on workflow steps are not
+        enforced; add tests
+* fix: the message dialog of ReportekEngine (messageDialog) shows again;
+        add tests
+* security: BDR, the registry API renames an organisation folder only with
+        POST (update_organisation_name), as it creates one; the registries
+        must call it with POST; add tests
+* security: a file the virus scanner could not scan is refused unless
+        CLAMAV_FAIL_MODE is open; add tests
+* security: the "back" link of the page to add a hyperlink in a released
+        envelope goes to the envelope; add tests
+* fix: BDR, importing stocks answers with JSON; add tests
+* security: BDR, the changes made from the registry pages (locking down or
+        unlocking the old collection of a company, unverifying, approving or
+        updating a company, the notification emails, importing stocks) are made
+        from their forms, posted with their token; add tests
+* security: only the files of an envelope are restricted from the public or
+        made public, and not while it is frozen; add tests
+* security: the zones of a region (AQQ forms) are read only from the files
+        the user may view; add tests
+* fix: BDR, the messages of QA feedback that declares the i18n prefix with
+        the ZCML namespace are translated again; add tests
+* security: releasing or unreleasing an envelope is refused while it is
+        frozen, as the other changes to it; add tests
+* security: BDR, after a CAS login the browser is sent to the page without
+        the ticket in its URL; add tests
+* security: BDR, the CAS plugin accepts a ticket that came through proxies
+        only as acceptAnyProxy and allowedProxyChains say; add tests
+* security: the URLs of the files, envelopes and collections sent to the
+        services Reportek calls (QA, conversions, the forwarder, the sync of
+        the collections, the Content Registry) are on the URL of the site,
+        REPORTEK_SITE_URL, when it is set; add tests
+* security: the output of the QA scripts run from an envelope is shown on
+        the result page in a frame, as a page of its own; returning that
+        output itself (return_inline) is an option of ReportekEngine, off by
+        default; the errors of the converters are shown as text; add tests
+* security: the HTML of a feedback (the output of the QA services) and of
+        its HTML attachments is shown on its page in a frame, as a page of
+        its own; add tests
+* security: HTTP Basic credentials only for the requests the user makes on
+        the site; add tests
+* security: send stored files with headers that say how browsers may show
+        them; the proxies in front must add the Content-Security-Policy of
+        the site, not replace the one of a response; add tests
+* security: BDR, the CAS plugin can be given the hosts its service may be on
+        when it is taken from the request (allowedServiceHosts, used when
+        Service URL is empty); set it on upgrade; add tests
+* security: BDR, the registry API acts only on the collections of the
+        organisations, with the permissions the same change needs on the site;
+        add tests
+* security: BDR, revoking a role from the role management pages, the
+        registry API, the change of owner or the collection sync reindexes
+        what is inside the collection, as from the ZMI; add tests
+* fix: the role management page shows the revoked role, not the last one
+        removed from the transfers folder; add tests
+* security: a shapefile is converted with the .shx and .dbf next to it, of
+        the same name but for the last extension (a.b.shp with a.b.shx), and
+        only if the user may view them; add tests
+* security: the envelopes API lists only the envelopes the user may view, on
+        every deployment, each envelope found in the catalog checked; add
+        tests
+* security: the envelopes API lists only the files, feedbacks and attachments
+        the user may view, and the XML of an envelope includes the content
+        only of the files the user may view; add tests
+* security: hyperlinks and referrals link only to web, FTP and mail
+        addresses or pages of the site; add tests
+* fix: the RDF of an envelope lists its hyperlinks again, with their address
+        encoded; add tests
+* security: a user is sent back to the page they came from only if it is on
+        the site; add tests
+* security: the accepted status of files is set with POST, from the forms of
+        the envelope, and only for its files; add tests
+* security: the files of an envelope are added, changed, deleted, moved away
+        or renamed by the user working on it (or a manager), and not once it
+        is released, as the envelope's file operations offer it; the workflow
+        items are removed by managers only; deleting a feedback deletes only
+        feedback; add tests
+* security: a step is forwarded only on a transition that leaves it and, but
+        for managers, that the workflow itself takes; add tests
+* security: moving an envelope to the workflow of its new obligations is for
+        those the properties form offers it to; add tests
+* security: the roles of users acting on workflow steps are checked by
+        default (enforce); an engine keeps the value saved on its
+        properties page. Before upgrading, list the accounts the QA service
+        delivers results with in the engine properties (QA service accounts)
+* security: a step assigned to a user is completed or deactivated by that
+        user (or a manager), as the envelope's operations offer it, whichever
+        action completes it; dummy and automatic steps are run only as such;
+        add tests
+* security: virus scan of uploads: CLAMAV_FAIL_MODE for files that could
+        not be scanned, scan feedback attachments, answer refused uploads
+        with 400; add tests
+* security: limit what uploaded zip archives unpack to (ZIP_UPLOAD_*
+        settings); add tests
+* security: check TLS certificates on registry and QA calls; add tests
+* security: tighten request checks on the registry API and the LDAP role
+        views; answer Forbidden with 403; add tests
+* security: harden the UNS client; add tests
+* security: check the roles of users acting on workflow steps and the
+        account delivering QA results (engine settings); add tests
+* security: harden the rendering of feedback text; add tests
+* security: tighten permission checks on envelope zip and export, QA runs,
+        actor subscriptions and migrations; validate redirect URLs; add tests
+* security: harden the UNS settings, role management, QA result pages and
+        BDR audit methods; add update u20261126_engine_properties; add tests
+* fix: BDR, improve the collection access checks; add tests
+* security: remove fetchFile
+* security: remove local QA scripts and in-process converters; add update
+        u20261125_retire_local_qa; add tests
+
 101.5 - (2026-11-18)
 --------------------
 * feat: the files of a zip archive in an envelope are listed and can be

@@ -1,14 +1,18 @@
 from .base_admin import BaseAdmin
 from operator import itemgetter
+from zExceptions import BadRequest
 from Products.Reportek.constants import (
     DEFAULT_CATALOG,
     ECAS_ID,
     ENGINE_ID,
+    METATYPE_COLLECTION,
     REPORTER_OWNER_ROLE,
 )
 from Products.Reportek.config import REPORTEK_DEPLOYMENT, DEPLOYMENT_BDR
-from Products.Reportek.RepUtils import getToolByName
+from Products.Reportek.RepUtils import getToolByName, service_url
+from Products.Reportek.events import LocalRolesChangedEvent
 from Products.Reportek.rabbitmq import queue_msg
+from zope.event import notify
 
 
 class ManageRoles(BaseAdmin):
@@ -27,6 +31,18 @@ class ManageRoles(BaseAdmin):
                 self.bulk_revoke_roles()
 
         return self.index()
+
+    def _check_role(self, role):
+        """Only the roles the form offers can be given."""
+        if role not in self.get_roles():
+            raise BadRequest("This role cannot be assigned here.")
+
+    def _collection(self, path):
+        """The collection at path: the forms only list collections."""
+        obj = self.context.unrestrictedTraverse(path, None)
+        if getattr(obj, "meta_type", None) != METATYPE_COLLECTION:
+            raise BadRequest("Roles can only be changed on collections.")
+        return obj
 
     def get_all_country_codes(self):
         return [c.get("iso") for c in self.localities_rod]
@@ -51,6 +67,7 @@ class ManageRoles(BaseAdmin):
     def assign_role(self):
         collections = self.request.get("collections", [])
         role = self.request.get("role", "")
+        self._check_role(role)
 
         if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR and role == REPORTER_OWNER_ROLE:
             role = "Owner"
@@ -72,7 +89,7 @@ class ManageRoles(BaseAdmin):
         for collection in collections:
             cur_entity = entity
             path, matched = collection.split(",")
-            obj = self.context.unrestrictedTraverse(path)
+            obj = self._collection(path)
 
             if groups and (matched in match_groups):
                 cur_entity = matched
@@ -96,6 +113,7 @@ class ManageRoles(BaseAdmin):
                             "entity": cur_entity,
                             "path": transfer_path,
                             "url": transfer.absolute_url(),
+                            "service_url": service_url(transfer),
                             "role": role,
                         }
                     )
@@ -104,6 +122,7 @@ class ManageRoles(BaseAdmin):
                     "entity": cur_entity,
                     "path": path,
                     "url": obj.absolute_url(),
+                    "service_url": service_url(obj),
                     "role": role,
                 }
             )
@@ -113,8 +132,7 @@ class ManageRoles(BaseAdmin):
             # notify role adding
             engine = self.context.unrestrictedTraverse(ENGINE_ID, None)
             if getattr(engine, "col_role_sync_rmq", False):
-                for url in [res.get("url") for res in results]:
-                    # TODO: add host info to path before publishing
+                for url in [res.get("service_url") for res in results]:
                     queue_msg(url, queue="collections_sync")
             self.request["search_term"] = ""
         self.request["op_results"] = results
@@ -140,7 +158,7 @@ class ManageRoles(BaseAdmin):
 
         for collection in collections:
             path, matched = collection.split(",")
-            obj = self.context.unrestrictedTraverse(path)
+            obj = self._collection(path)
 
             if match_groups and matched:
                 if matched in match_groups:
@@ -150,6 +168,7 @@ class ManageRoles(BaseAdmin):
             if not isinstance(revoke_roles, list):
                 revoke_roles = [revoke_roles]
             roles = set(obj.get_local_roles_for_userid(entity))
+            previous = set(roles)
             for r in revoke_roles:
                 if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR and r == REPORTER_OWNER_ROLE:
                     roles.remove("Owner")
@@ -159,6 +178,9 @@ class ManageRoles(BaseAdmin):
             if roles:
                 obj.manage_setLocalRoles(entity, list(roles))
             obj.reindexObject()
+            if previous - roles:
+                # what is inside no longer lists the user as allowed
+                notify(LocalRolesChangedEvent(obj, previous - roles))
             # Remove certain roles from transfer folders
             if sync_transfers:
                 transfer_path = "/".join(["/transfers"] + path.split("/")[1:])
@@ -171,19 +193,21 @@ class ManageRoles(BaseAdmin):
                         for r in revoke_roles
                         if r in ["ClientFG", "ClientODS", "ClientCARS", "ClientHDV"]
                     ]
-                    for role in revocable:
-                        if role in t_roles:
-                            t_roles.remove(role)
+                    for t_role in revocable:
+                        if t_role in t_roles:
+                            t_roles.remove(t_role)
                             removed = True
                     transfer.manage_delLocalRoles([entity])
                     if t_roles:
                         transfer.manage_setLocalRoles(entity, list(t_roles))
                     if removed:
+                        notify(LocalRolesChangedEvent(transfer, revocable))
                         results.append(
                             {
                                 "entity": entity,
                                 "path": transfer_path,
                                 "url": transfer.absolute_url(),
+                                "service_url": service_url(transfer),
                                 "role": role,
                             }
                         )
@@ -192,6 +216,7 @@ class ManageRoles(BaseAdmin):
                     "entity": entity,
                     "path": path,
                     "url": obj.absolute_url(),
+                    "service_url": service_url(obj),
                     "role": role,
                 }
             )
@@ -199,7 +224,7 @@ class ManageRoles(BaseAdmin):
         if results:
             engine = self.context.unrestrictedTraverse(ENGINE_ID, None)
             if getattr(engine, "col_role_sync_rmq", False):
-                for url in [res.get("url") for res in results]:
+                for url in [res.get("service_url") for res in results]:
                     queue_msg(url, queue="collections_sync")
 
             results.sort(key=itemgetter("path"))
@@ -324,9 +349,11 @@ class ManageRoles(BaseAdmin):
         for member in members:
             colls = self.request.get(member).split(",")
             for path in colls:
-                obj = self.context.unrestrictedTraverse(path)
+                obj = self._collection(path)
+                previous = set(obj.get_local_roles_for_userid(member) or ())
                 obj.manage_delLocalRoles([member])
                 obj.reindexObject()
+                notify(LocalRolesChangedEvent(obj, previous))
                 results.append(
                     {
                         "entity": member,

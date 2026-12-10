@@ -39,7 +39,7 @@ import xmlrpc.client
 from xml.dom.minidom import parseString
 
 import transaction
-from AccessControl import ClassSecurityInfo, getSecurityManager
+from AccessControl import ClassSecurityInfo, Unauthorized, getSecurityManager
 from AccessControl.class_init import InitializeClass
 from Acquisition import aq_base
 from DateTime import DateTime
@@ -277,7 +277,8 @@ class EnvelopeCustomDataflows(Toolz):
         objs = [l_doc]
         # XML/RPC call to the converter
         l_server_name = getattr(self, CONVERTERS_ID).remote_converter
-        l_url = self.absolute_url() + "/" + l_id
+        # the converter fetches the file: on the site (RepUtils.service_url)
+        l_url = RepUtils.service_url(self) + "/" + l_id
         # default xls conversion xmlrpc method
         method_name = "convertDD_XML_split"
         dfm = self.getDataflowMappingsContainer()
@@ -888,6 +889,17 @@ class EnvelopeCustomDataflows(Toolz):
                         return 0, msg
                     return 0
             zip_file_ids = files_only
+            try:
+                zip_content.check_upload_archive(zf)
+            except zip_content.ZipUploadRefused as refused:
+                msg = str(refused)
+                if REQUEST is not None:
+                    return error_message(
+                        self, msg, action="index_html", REQUEST=REQUEST
+                    )
+                if verbose:
+                    return 0, msg
+                return 0
 
             for name in zip_file_ids:
                 id = self.cook_file_id(name)
@@ -1071,6 +1083,15 @@ class EnvelopeCustomDataflows(Toolz):
         envelope and subscribes them to receive notifications to a
         specified event if the parameter is provided
         """
+        # Workflow applications call it in whatever context the release runs;
+        # requested directly by URL it needs a logged in user.
+        request = getattr(self, "REQUEST", None)
+        published = request.get("PUBLISHED") if request is not None else None
+        if (
+            getattr(published, "__name__", None) == "subscribe_all_actors"
+            and getSecurityManager().getUser().getUserName() == "Anonymous User"
+        ):
+            raise Unauthorized("You must be logged in to subscribe actors.")
         engine = getattr(self, ENGINE_ID)
         if engine.UNS_server:
             actors = []
@@ -1195,7 +1216,8 @@ class EnvelopeCustomDataflows(Toolz):
 
             l_file_list = zf.namelist()
             l_mess = ""
-            l_extensions = ESRI_EXTRAEXTENSIONS
+            # a copy: the extensions found are removed from it
+            l_extensions = list(ESRI_EXTRAEXTENSIONS)
             for name in l_file_list:
                 # test that the archive is not hierarhical
                 if name[-1] == "/" or name[-1] == "\\":
@@ -1230,6 +1252,14 @@ class EnvelopeCustomDataflows(Toolz):
                     )
                 else:
                     return 0
+            try:
+                zip_content.check_upload_archive(zf)
+            except zip_content.ZipUploadRefused as refused:
+                if REQUEST is not None:
+                    return error_message(
+                        self, str(refused), action="./index_html", REQUEST=REQUEST
+                    )
+                return 0
             oids = []
             for name in zf.namelist():
                 zf.setcurrentfile(name)
@@ -1395,13 +1425,17 @@ class EnvelopeCustomDataflows(Toolz):
             ret = domEl.getElementsByTagName(nodeName)[0].childNodes[0].data
         return ret
 
+    security.declarePrivate("getFormContentAsXML")
+
     def getFormContentAsXML(self, form_name):
-        # Load an XML from 'report document'/disk into minidom for parsing
+        # Load an XML from 'report document'/disk into minidom for parsing;
+        # a file the user may not view is as one that is not there
         ret = None
         for doc in self.objectValues(METATYPE_DOCUMENT):
             if doc.id == form_name:
-                with doc.data_file.open() as f:
-                    ret = f.read()
+                if getSecurityManager().checkPermission("View", doc):
+                    with doc.data_file.open() as f:
+                        ret = f.read()
                 break
         return parseString(ret)
 

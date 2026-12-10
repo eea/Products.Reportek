@@ -56,6 +56,26 @@ class SpreadsheetTestCase(BaseTest, ConfigureReportek):
         document = self.envelope["testfile.txt"]
         self.assertEqual("text/plain", document.content_type)
 
+    @patch("transaction.commit")
+    @patch("Products.Reportek.EnvelopeCustomDataflows.invoke_conversion_service")  # noqa
+    def test_the_converter_fetches_the_file_on_the_site(self, mock_invoke, mock_commit):
+        from Products.Reportek import config
+
+        mock_invoke.return_value = {
+            "conversionLog": "-- the log --",
+            "convertedFiles": [],
+            "resultCode": "2",
+            "resultDescription": "whatever error",
+        }
+        myfile = FileUploadMock("C:\\TEMP\\testfile.txt", "content here")
+        with patch.object(config, "REPORTEK_SITE_URL", "https://cdr.example"):
+            self.envelope.convert_excel_file(myfile)
+        sent_url = mock_invoke.call_args[0][2]
+        self.assertEqual(
+            sent_url,
+            "https://cdr.example" + self.envelope.absolute_url_path() + "/testfile.txt",
+        )
+
     def test_upload_empty_xml(self):
         """Check convert_excel_file when an empty template is uploaded
         The conversion works but it doesn't produce XML files

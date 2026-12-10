@@ -34,13 +34,15 @@ from time import time
 import plone.protect.interfaces
 
 # Zope imports
-from AccessControl import ClassSecurityInfo, getSecurityManager
+from AccessControl import ClassSecurityInfo, Unauthorized, getSecurityManager
 from AccessControl.class_init import InitializeClass
-from Acquisition import aq_inner, aq_parent
+from Acquisition import aq_base, aq_inner, aq_parent
 from ZPublisher import zpublish
 from DateTime import DateTime
 from OFS.Folder import Folder
+from zope.globalrequest import getRequest
 from zope.interface import alsoProvides
+from zExceptions import BadRequest
 from ZPublisher.BaseRequest import BaseRequest
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
@@ -49,7 +51,11 @@ from Products.Reportek.constants import (
     CONTENT_TYPE_JSON,
     DEFAULT_CATALOG,
     ENGINE_ID,
+    METATYPE_ACTIVITY,
+    METATYPE_TRANSITION,
     METATYPE_WORKITEM,
+    WORKFLOW_ROLE_CHECK_ENFORCE,
+    WORKFLOW_ROLE_CHECK_OFF,
 )
 from Products.Reportek.exceptions import ApplicationException
 
@@ -59,9 +65,19 @@ from Products.Reportek.rabbitmq import queue_msg
 from Products.Reportek.RemoteRabbitMQQAApplication import (
     RemoteRabbitMQQAApplication,
 )
-from Products.Reportek.RepUtils import getToolByName, refuse_when_frozen
+from Products.Reportek.RepUtils import (
+    getToolByName,
+    refuse_when_frozen,
+    safe_redirect_url,
+    service_url,
+)
 from Products.Reportek.workitem import workitem
-from Products.Reportek.permissions import manage_openflow, use_openflow
+from Products.Reportek.permissions import (
+    add_envelopes,
+    change_envelopes,
+    manage_openflow,
+    use_openflow,
+)
 
 RMQ_MESSAGE_FORMAT = "{}|{}"  # the message of the queue: url|frequency
 
@@ -378,9 +394,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             self.setStatus(status="suspended", actor=actor)
         if REQUEST:
             if "DestinationURL" in REQUEST:
-                REQUEST.RESPONSE.redirect(REQUEST["DestinationURL"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST["DestinationURL"], self)
+                )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(manage_openflow, "resumeInstance")
 
@@ -395,9 +415,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             self.old_status = ""
         if REQUEST:
             if "DestinationURL" in REQUEST:
-                REQUEST.RESPONSE.redirect(REQUEST["DestinationURL"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST["DestinationURL"], self)
+                )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(manage_openflow, "handle_wk_response")
 
@@ -418,9 +442,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                 self.REQUEST.RESPONSE.setHeader("Content-Type", CONTENT_TYPE_JSON)
                 return json.dumps(data, indent=4)
             if "DestinationURL" in self.REQUEST:
-                self.REQUEST.RESPONSE.redirect(self.REQUEST["DestinationURL"])
+                self.REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(self.REQUEST["DestinationURL"], self)
+                )
             else:
-                self.REQUEST.RESPONSE.redirect(self.REQUEST["HTTP_REFERER"])
+                self.REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(self.REQUEST.get("HTTP_REFERER", ""), self)
+                )
         return json.dumps(data, indent=4)
 
     security.declareProtected(manage_openflow, "terminateInstance")
@@ -435,9 +463,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             self.setStatus(status="terminated", actor=actor)
         if REQUEST:
             if "DestinationURL" in REQUEST:
-                REQUEST.RESPONSE.redirect(REQUEST["DestinationURL"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST["DestinationURL"], self)
+                )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(use_openflow, "startInstance")
 
@@ -446,6 +478,8 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         """Starts the flowing of the process instance inside the process
         definition
         """
+        if self._requested_directly(REQUEST, "startInstance"):
+            self._check_workitem_roles(None, "start instance", managers_only=True)
         if REQUEST:
             actor = REQUEST.AUTHENTICATED_USER.getUserName()
         else:
@@ -458,7 +492,9 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         w = self.addWorkitem(activity_id, 0, push_roles, pull_roles)
         self.manageWorkitemCreation(w.id)
         if REQUEST and "DestinationURL" in REQUEST:
-            REQUEST.RESPONSE.redirect(REQUEST["DestinationURL"])
+            REQUEST.RESPONSE.redirect(
+                safe_redirect_url(REQUEST["DestinationURL"], self)
+            )
 
     def linkWorkitems(self, workitem_from_id, workitem_to_id_list):
         workitem_from = getattr(self, workitem_from_id)
@@ -477,6 +513,8 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         specified actor (string)
         """
         workitem = getattr(self, workitem_id)
+        if self._requested_directly(REQUEST, "assignWorkitem"):
+            self._check_workitem_roles(workitem, "assign", managers_only=True)
         activity = self.getActivity(workitem_id)
         user_is_ok = (
             REQUEST is None
@@ -509,9 +547,288 @@ class EnvelopeInstance(CatalogAware, Folder, object):
     def unassignWorkitem(self, workitem_id, REQUEST=None):
         """Unassign the specified workitem"""
         workitem = getattr(self, str(workitem_id))
+        if self._requested_directly(REQUEST, "unassignWorkitem"):
+            self._check_workitem_roles(workitem, "unassign", managers_only=True)
         if self.isActiveOrRunning() and workitem.status != "completed":
             getattr(self, workitem_id).assignTo("")
         return self.handle_wk_response(workitem)
+
+    def _requested_directly(self, REQUEST, name):
+        """Whether the method ``name`` of this envelope is what the request
+        published, as when a user follows a link, posts a form or calls the
+        API; not when code (an application, a remote service) calls it."""
+        if REQUEST is None:
+            REQUEST = getattr(self, "REQUEST", None)
+        if REQUEST is None or not hasattr(REQUEST, "get"):
+            return False
+        published = REQUEST.get("PUBLISHED")
+        return getattr(published, "__name__", None) == name and aq_base(
+            getattr(published, "__self__", None)
+        ) is aq_base(self)
+
+    def _in_published_request(self):
+        """Whether the code runs for a request that the publisher serves (a
+        user, an application or a service calling a URL), not in a script."""
+        request = getattr(self, "REQUEST", None)
+        if not isinstance(request, BaseRequest):
+            # reached without the request in the acquisition chain
+            request = getRequest()
+        if not isinstance(request, BaseRequest):
+            return False
+        return request.get("PUBLISHED") is not None
+
+    def _is_qa_service_account(self):
+        """Whether the user is one of ReportekEngine.qa_service_accounts."""
+        engine = getattr(self, ENGINE_ID, None)
+        accounts = set(getattr(engine, "qa_service_accounts", ()) or ())
+        user = getSecurityManager().getUser()
+        return bool(accounts & {user.getId(), user.getUserName()})
+
+    def _is_manual_step(self, workitem_id):
+        """Whether the workitem's activity is one a user works on: standard,
+        started by hand, not a subflow."""
+        activity = self.getActivity(workitem_id)
+        return (
+            activity is not None
+            and activity.kind == "standard"
+            and not activity.start_mode
+            and not activity.isSubflow()
+        )
+
+    def _check_step_kind(self, workitem, action, expected, is_expected):
+        """For an action published directly that only makes sense on one kind
+        of step (a dummy one, an automatic one): refuse it on other steps,
+        managers apart. Logs or refuses as ReportekEngine.workflow_role_check
+        says."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
+        if mode == WORKFLOW_ROLE_CHECK_OFF or is_expected:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        if "Manager" in user.getRolesInContext(self) or (
+            security_manager.checkPermission(manage_openflow, self)
+        ):
+            return
+        logger.warning(
+            "Workflow step check (%s): refused (not %s) %s on %s workitem %s "
+            "(%s) by %s",
+            mode,
+            expected,
+            action,
+            self.absolute_url(1),
+            workitem.getId(),
+            workitem.activity_id,
+            user.getUserName(),
+        )
+        if mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("This step is not %s." % expected)
+
+    def _manages_workflow(self):
+        """Whether the user is a manager or manages the workflow here."""
+        security_manager = getSecurityManager()
+        return "Manager" in security_manager.getUser().getRolesInContext(self) or bool(
+            security_manager.checkPermission(manage_openflow, self)
+        )
+
+    def _current_user_name(self):
+        return getSecurityManager().getUser().getUserName()
+
+    def _step_roles(self, workitem):
+        """The roles that may work on the workitem's activity, as the workflow
+        engine is configured now (what the envelope's operations offer), not
+        the copy the workitem took when it was created."""
+        openflow = self.getOpenFlowEngine()
+        if workitem is None or openflow is None:
+            return set()
+        process_id = self.getInstanceProcessId()
+        return set(openflow.getPullRoles(process_id, workitem.activity_id)) | set(
+            openflow.getPushRoles(process_id, workitem.activity_id)
+        )
+
+    def _check_workitem_roles(
+        self,
+        workitem,
+        action,
+        actor_given=False,
+        managers_only=False,
+        assignee_may=False,
+        assignee_only=False,
+    ):
+        """For a user acting on the workflow directly: whether they hold one
+        of the pull or push roles of the workitem's activity here, or for the
+        administrative actions (``managers_only``) whether they manage the
+        workflow; managers always may. With ``assignee_may`` the user the
+        workitem is assigned to may too, as the envelope's operations offer
+        it to them. With ``assignee_only`` a workitem assigned to another
+        user is refused, as the envelope's operations offer it only to the
+        user it is assigned to. Depending on ReportekEngine.workflow_role_check
+        it does nothing, logs, or also refuses."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
+        if mode == WORKFLOW_ROLE_CHECK_OFF:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        roles = set(user.getRolesInContext(self))
+        step_roles = self._step_roles(workitem)
+        if "Manager" in roles or security_manager.checkPermission(
+            manage_openflow, self
+        ):
+            verdict = "allowed (manager)"
+        elif managers_only:
+            verdict = "refused (managers only)"
+        elif (
+            assignee_may
+            and workitem is not None
+            and workitem.actor
+            and workitem.actor == user.getUserName()
+        ):
+            verdict = "allowed (assigned to them)"
+        elif not step_roles:
+            verdict = "allowed (step without roles)"
+        elif roles & step_roles:
+            verdict = "allowed"
+        else:
+            verdict = "refused"
+        if (
+            assignee_only
+            and verdict in ("allowed", "allowed (step without roles)")
+            and workitem is not None
+            and workitem.actor
+            and workitem.actor != user.getUserName()
+        ):
+            verdict = "refused (assigned to another user)"
+        refused = verdict.startswith("refused")
+        logger.log(
+            logging.WARNING if refused else logging.INFO,
+            "Workflow role check (%s): %s %s on %s workitem %s (%s) by %s; "
+            "roles %s, step roles %s; assigned to %s; actor given: %s",
+            mode,
+            verdict,
+            action,
+            self.absolute_url(1),
+            workitem.getId() if workitem is not None else "-",
+            workitem.activity_id if workitem is not None else "-",
+            user.getUserName(),
+            sorted(roles),
+            sorted(step_roles),
+            (workitem.actor if workitem is not None else "") or "nobody",
+            actor_given,
+        )
+        if refused and mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("You are not allowed to do this on this step.")
+
+    def _user_edits_files(self):
+        """Whether the request publishes an action of the reporters on this
+        envelope or on one of its files: one protected by Change Envelopes or
+        Add Envelopes (uploads, conversions, edits), not a workflow action,
+        an application or a service."""
+        request = getattr(self, "REQUEST", None)
+        published = request.get("PUBLISHED") if hasattr(request, "get") else None
+        owner = getattr(published, "__self__", None)
+        name = getattr(published, "__name__", None)
+        if owner is None or not name:
+            return False
+        owner_base = aq_base(owner)
+        if owner_base is not aq_base(self):
+            owner_id = getattr(owner_base, "getId", lambda: None)()
+            child = self._getOb(owner_id, None) if owner_id else None
+            if child is None or aq_base(child) is not owner_base:
+                return False
+        # the permission protecting the method (read on the class: wrappers
+        # do not show it)
+        roles = getattr(type(owner_base), name + "__roles__", None)
+        return getattr(roles, "__name__", None) in (change_envelopes, add_envelopes)
+
+    # what a user publishes to bring a file in from elsewhere (WebDAV COPY or
+    # MOVE, paste): the published method is not one of this envelope's
+    USER_TRANSFERS = ("COPY", "MOVE", "manage_pasteObjects")
+
+    def _check_file_edit(self, action, transfer=False):
+        """A reporter's action that adds or changes files of the envelope: for
+        the user working on it, not once it is released (as the envelope's
+        file operations offer it). With ``transfer`` (a file added) also when
+        the file is brought in from elsewhere. Code acting as the owner of
+        the envelope (RepUtils.manage_as_owner) is not checked."""
+        request = getattr(self, "REQUEST", None)
+        if getattr(request, "_reportek_as_owner", False):
+            return
+        published = request.get("PUBLISHED") if hasattr(request, "get") else None
+        transferred = (
+            transfer and getattr(published, "__name__", None) in self.USER_TRANSFERS
+        )
+        if transferred or self._user_edits_files():
+            self._check_active_for_me(action, refuse_released=True)
+
+    def _check_active_for_me(self, action, refuse_released=False):
+        """For a user changing the files of the envelope directly: whether a
+        workitem is active for them (assigned to them or to nobody), as the
+        envelope's file operations are offered only then, and with
+        ``refuse_released`` whether the envelope is not released; managers
+        always may. Logs or refuses as ReportekEngine.workflow_role_check
+        says."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
+        if mode == WORKFLOW_ROLE_CHECK_OFF:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        name = user.getUserName()
+        if "Manager" in user.getRolesInContext(self) or (
+            security_manager.checkPermission(manage_openflow, self)
+        ):
+            verdict = "allowed (manager)"
+        elif refuse_released and getattr(self, "released", False):
+            verdict = "refused (released)"
+        elif any(w.actor in (name, "") for w in self.getActiveWorkitems()):
+            verdict = "allowed"
+        else:
+            verdict = "refused (no workitem active for them)"
+        refused = verdict.startswith("refused")
+        logger.log(
+            logging.WARNING if refused else logging.INFO,
+            "Envelope file check (%s): %s %s on %s by %s",
+            mode,
+            verdict,
+            action,
+            self.absolute_url(1),
+            name,
+        )
+        if refused and mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("You are not working on this envelope.")
+
+    def _check_service_account(self, action):
+        """For a request delivering automation results directly: whether its
+        account is one of ReportekEngine.qa_service_accounts (managers always
+        may). Logs or refuses as ReportekEngine.workflow_role_check says."""
+        engine = getattr(self, ENGINE_ID, None)
+        mode = getattr(engine, "workflow_role_check", WORKFLOW_ROLE_CHECK_ENFORCE)
+        if mode == WORKFLOW_ROLE_CHECK_OFF:
+            return
+        security_manager = getSecurityManager()
+        user = security_manager.getUser()
+        accounts = set(getattr(engine, "qa_service_accounts", ()) or ())
+        if accounts & {user.getId(), user.getUserName()}:
+            verdict = "allowed (QA service account)"
+        elif "Manager" in user.getRolesInContext(self) or (
+            security_manager.checkPermission(manage_openflow, self)
+        ):
+            verdict = "allowed (manager)"
+        else:
+            verdict = "refused (not a QA service account)"
+        refused = verdict.startswith("refused")
+        logger.log(
+            logging.WARNING if refused else logging.INFO,
+            "QA service account check (%s): %s %s on %s by %s",
+            mode,
+            verdict,
+            action,
+            self.absolute_url(1),
+            user.getUserName(),
+        )
+        if refused and mode == WORKFLOW_ROLE_CHECK_ENFORCE:
+            raise Unauthorized("Only the QA service can deliver results.")
 
     # FIXME: In Openflow, the actor is not set when you activate the item,
     # unless you have given it as an argument. This seems strange given
@@ -528,7 +845,12 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             if REQUEST:
                 alsoProvides(REQUEST, plone.protect.interfaces.IDisableCSRFProtection)
         workitem = getattr(self, str(workitem_id))
-        if actor:
+        if self._requested_directly(REQUEST, "activateWorkitem"):
+            # a user acts for themselves: an actor in the request is ignored
+            self._check_workitem_roles(workitem, "activate", actor_given=bool(actor))
+            actor = None
+            action_actor = self._current_user_name()
+        elif actor:
             action_actor = actor
         else:
             if REQUEST:
@@ -561,6 +883,10 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             if REQUEST:
                 alsoProvides(REQUEST, plone.protect.interfaces.IDisableCSRFProtection)
         workitem = getattr(self, str(workitem_id))
+        if self._requested_directly(REQUEST, "inactivateWorkitem"):
+            self._check_workitem_roles(
+                workitem, "inactivate", assignee_may=True, assignee_only=True
+            )
         actor = ""  # We don't need any actor name
         if (
             self.isActiveOrRunning()
@@ -581,6 +907,8 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         instance
         """
         workitem = getattr(self, str(workitem_id))
+        if self._requested_directly(REQUEST, "suspendWorkitem"):
+            self._check_workitem_roles(workitem, "suspend", managers_only=True)
         if REQUEST:
             actor = REQUEST.AUTHENTICATED_USER.getUserName()
         else:
@@ -604,6 +932,8 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         instance
         """
         workitem = getattr(self, str(workitem_id))
+        if self._requested_directly(REQUEST, "resumeWorkitem"):
+            self._check_workitem_roles(workitem, "resume", managers_only=True)
         if REQUEST:
             actor = REQUEST.AUTHENTICATED_USER.getUserName()
         else:
@@ -628,15 +958,38 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         if REQUEST:
             if "IDisableCSRFProtection" in dir(plone.protect.interfaces):
                 alsoProvides(REQUEST, plone.protect.interfaces.IDisableCSRFProtection)
-            if "actor" in REQUEST:
-                actor = REQUEST["actor"]
-            else:
-                actor = REQUEST.AUTHENTICATED_USER.getUserName()
-        else:
-            l_actor = "openflow_engine"
-        if actor:
-            l_actor = actor
         workitem = getattr(self, workitem_id)
+        if self._requested_directly(REQUEST, "completeWorkitem"):
+            # a user acts for themselves: an actor in the request is ignored
+            self._check_workitem_roles(
+                workitem,
+                "complete",
+                actor_given=bool(actor or REQUEST.form.get("actor")),
+                assignee_only=True,
+            )
+            l_actor = self._current_user_name()
+        else:
+            if (
+                self._in_published_request()
+                and self._is_manual_step(workitem_id)
+                and not self._is_qa_service_account()
+            ):
+                # another published action completes a step of a user: the
+                # same rule as when the user completes it (applications,
+                # dummy steps); the QA services deliver results for any step
+                self._check_workitem_roles(
+                    workitem, "complete (through another action)", assignee_only=True
+                )
+            if actor and isinstance(actor, str):
+                # code names the actor, e.g. openflow_engine for applications
+                l_actor = actor
+            elif REQUEST is not None and REQUEST.other.get("actor"):
+                # set by code with REQUEST.set("actor", ...), never from a form
+                l_actor = REQUEST.other["actor"]
+            elif REQUEST is not None:
+                l_actor = REQUEST.AUTHENTICATED_USER.getUserName()
+            else:
+                l_actor = "openflow_engine"
         activity = self.getActivity(workitem_id)
         process = self.unrestrictedTraverse(self.process_path)
         if self.isActiveOrRunning():
@@ -704,12 +1057,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     wk.triggerApplication(wk.id, REQUEST)
                     if rmq:
                         activity = self.getActivity(wk.id)
-                        queue_msg(
-                            RMQ_MESSAGE_FORMAT.format(
-                                self.absolute_url(), self.get_freq(wk.id)
-                            ),
-                            queue=self.get_rmq_queue(activity.getId()),
-                        )
+                        self._queue_forwarder_message(wk.id, activity.getId())
                     result["triggered"] = wk.activity_id
                 elif self.wf_status == "hybrid":
                     wk.triggerApplication(wk.id, REQUEST)
@@ -762,17 +1110,38 @@ class EnvelopeInstance(CatalogAware, Folder, object):
 
     # Test on path type was not in Openflow
     def getDestinations(self, workitem_id, path=None):
+        process = self.unrestrictedTraverse(self.process_path)
         if path:
-            transition_list = [path]
+            # only a transition that leaves the workitem's activity
+            activity = self.getActivity(workitem_id)
+            transition = getattr(aq_base(process), str(path), None)
+            if (
+                activity is None
+                or getattr(transition, "meta_type", None) != METATYPE_TRANSITION
+                or transition.From != activity.id
+            ):
+                raise BadRequest("Not a transition from this step")
+            # the route the workflow takes itself (its conditions, the
+            # branches of a split), unless a manager forces another
+            if not self._manages_workflow():
+                routed = self.getNextTransitions(workitem_id)
+                if str(path) not in routed:
+                    raise BadRequest("The workflow does not take this transition")
+                if activity.split_mode == "and" and len(routed) > 1:
+                    raise BadRequest("This step goes on all its transitions")
+            transition_list = [str(path)]
         else:
             transition_list = self.getNextTransitions(workitem_id)
         destinations = []
-        process = self.unrestrictedTraverse(self.process_path)
 
         for transition_id in transition_list:
             activity_to_id = getattr(process, transition_id).To
-            activity_to = getattr(process, activity_to_id)
-            if getattr(process, activity_to_id).join_mode == "and":
+            # the activity of this process, not one acquired from elsewhere
+            activity_to = getattr(aq_base(process), activity_to_id, None)
+            if getattr(activity_to, "meta_type", None) != METATYPE_ACTIVITY:
+                raise BadRequest("The transition leads to no step")
+            activity_to = process._getOb(activity_to_id)
+            if activity_to.join_mode == "and":
                 blocked_init = activity_to.getIncomingTransitionsNumber() - 1
             else:
                 blocked_init = 0
@@ -785,6 +1154,14 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                 }
             )
         return destinations
+
+    def _queue_forwarder_message(self, workitem_id, activity_id):
+        """Ask the forwarder (RabbitMQ) to go on with the envelope, which it
+        calls at its URL on the site (RepUtils.service_url)."""
+        queue_msg(
+            RMQ_MESSAGE_FORMAT.format(service_url(self), self.get_freq(workitem_id)),
+            queue=self.get_rmq_queue(activity_id),
+        )
 
     def get_rmq_queue(self, act_id=None):
         engine = self.unrestrictedTraverse(ENGINE_ID, None)
@@ -826,12 +1203,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     self.reindexObject()
                     self.startAutomaticApplication(workitem_id)
                     if rmq:
-                        queue_msg(
-                            RMQ_MESSAGE_FORMAT.format(
-                                self.absolute_url(), self.get_freq(workitem_id)
-                            ),
-                            queue=self.get_rmq_queue(activity.getId()),
-                        )
+                        self._queue_forwarder_message(workitem_id, activity.getId())
                 else:
                     self.wf_status = "manual"
                     self.reindexObject()
@@ -848,6 +1220,10 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         if "IDisableCSRFProtection" in dir(plone.protect.interfaces):
             if REQUEST:
                 alsoProvides(REQUEST, plone.protect.interfaces.IDisableCSRFProtection)
+        if self._requested_directly(REQUEST, "forwardWorkitem"):
+            self._check_workitem_roles(
+                getattr(self, str(workitem_id)), "forward", managers_only=True
+            )
         destinations = self.getDestinations(workitem_id, path)
         if destinations == []:
             self.falloutWorkitem(workitem_id)
@@ -894,9 +1270,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                 self.manageWorkitemCreation(w)
         if REQUEST:
             if "DestinationURL" in REQUEST:
-                REQUEST.RESPONSE.redirect(REQUEST["DestinationURL"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST["DestinationURL"], self)
+                )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected("View", "getPreviousActor")
 
@@ -958,6 +1338,8 @@ class EnvelopeInstance(CatalogAware, Folder, object):
     def falloutWorkitem(self, workitem_id, REQUEST=None):
         """drops the workitem in exceptional handling"""
         workitem = getattr(self, workitem_id)
+        if self._requested_directly(REQUEST, "falloutWorkitem"):
+            self._check_workitem_roles(workitem, "fallout", managers_only=True)
         if REQUEST:
             actor = REQUEST.AUTHENTICATED_USER.getUserName()
         else:
@@ -1012,9 +1394,11 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         self.manageWorkitemCreation(workitem_to.id)
         if REQUEST:
             if coming_from is not None:
-                REQUEST.RESPONSE.redirect(coming_from)
+                REQUEST.RESPONSE.redirect(safe_redirect_url(coming_from, self))
             else:
-                REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declareProtected(manage_openflow, "endFallinWorkitem")
 
@@ -1029,9 +1413,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             workitem.endFallin()
         if REQUEST:
             if "DestinationURL" in REQUEST:
-                REQUEST.RESPONSE.redirect(REQUEST["DestinationURL"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST["DestinationURL"], self)
+                )
             else:
-                REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                REQUEST.RESPONSE.redirect(
+                    safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                )
 
     security.declarePublic("getActiveWorkitemsForMe")
 
@@ -1051,6 +1439,15 @@ class EnvelopeInstance(CatalogAware, Folder, object):
 
     def manageDummyActivity(self, workitem_id):
         """ """
+        if self._requested_directly(None, "manageDummyActivity"):
+            workitem = getattr(self, str(workitem_id))
+            self._check_workitem_roles(workitem, "run dummy activity")
+            self._check_step_kind(
+                workitem,
+                "run dummy activity",
+                "a dummy step",
+                self.getActivity(workitem_id).isDummy(),
+            )
         self.activateWorkitem(workitem_id, "openflow_engine")
         self.completeWorkitem(workitem_id)
         if not self.isEnd(self.getActivity(workitem_id).id):
@@ -1060,6 +1457,15 @@ class EnvelopeInstance(CatalogAware, Folder, object):
 
     def startAutomaticApplication(self, workitem_id, REQUEST=None):
         """ """
+        if self._requested_directly(REQUEST, "startAutomaticApplication"):
+            workitem = getattr(self, str(workitem_id))
+            self._check_workitem_roles(workitem, "run automatic application")
+            self._check_step_kind(
+                workitem,
+                "run automatic application",
+                "an automatic step",
+                bool(self.getActivity(workitem_id).isAutoStart()),
+            )
         application_url = self.getApplicationUrl(workitem_id)
         activity_obj = self.getActivity(workitem_id)
         self.activateWorkitem(workitem_id, "openflow_engine")
@@ -1137,12 +1543,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     application_url = self.getApplicationUrl(workitem_id)
                     application = self.restrictedTraverse(application_url)
                     if rmq and not isinstance(application, RemoteRabbitMQQAApplication):
-                        queue_msg(
-                            RMQ_MESSAGE_FORMAT.format(
-                                self.absolute_url(), self.get_freq(workitem_id)
-                            ),
-                            queue=self.get_rmq_queue(activity.getId()),
-                        )
+                        self._queue_forwarder_message(workitem_id, activity.getId())
                 else:
                     self.wf_status = "manual"
                     self.reindexObject()
@@ -1367,9 +1768,13 @@ class EnvelopeInstance(CatalogAware, Folder, object):
                     self.endFallinWorkitem(workitem_id=workitem_id, REQUEST=REQUEST)
             if REQUEST:
                 if "DestinationURL" in REQUEST:
-                    REQUEST.RESPONSE.redirect(REQUEST["DestinationURL"])
+                    REQUEST.RESPONSE.redirect(
+                        safe_redirect_url(REQUEST["DestinationURL"], self)
+                    )
                 else:
-                    REQUEST.RESPONSE.redirect(REQUEST["HTTP_REFERER"])
+                    REQUEST.RESPONSE.redirect(
+                        safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+                    )
         else:
             if REQUEST:
                 REQUEST.SESSION.set("note_content_type", "text/html")

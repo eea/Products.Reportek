@@ -20,6 +20,7 @@
 # Miruna Badescu, Eau de Web
 # Daniel Bărăgan, Eau de Web
 
+import base64
 import importlib
 import json
 import logging
@@ -32,7 +33,8 @@ from copy import copy, deepcopy
 from io import BytesIO
 from operator import itemgetter
 from time import localtime, strftime, time
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
+from xmlrpc.client import Fault as XMLRPCFault
 from zipfile import ZIP64_LIMIT, ZIP_DEFLATED, ZipFile, ZipInfo
 
 import plone.protect.interfaces
@@ -54,7 +56,7 @@ from DateTime import DateTime
 # Zope imports
 from OFS.Folder import Folder
 from plone.memoize import ram
-from zExceptions import Unauthorized
+from zExceptions import BadRequest, Unauthorized
 from ZPublisher import zpublish
 from ZODB.PersistentList import PersistentList
 from ZODB.PersistentMapping import PersistentMapping
@@ -64,6 +66,7 @@ from zope.i18n.negotiator import normalize_lang
 from zope.interface import alsoProvides, implementer
 
 import Products
+from zope.event import notify
 from Products.Five import BrowserView
 from Products.Five.browser.pagetemplatefile import ViewPageTemplateFile
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
@@ -72,6 +75,7 @@ from Products.Reportek.BdrAuthorizationMiddleware import (
     BdrAuthorizationMiddleware,
 )
 from Products.Reportek.clamav import AVService
+from Products.Reportek.clamav import DEFAULT_MAX_FILE_SIZE as DEFAULT_CLAM_MAX_FILE_SIZE
 from Products.Reportek.constants import (
     CONTENT_TYPE_JSON,
     DEFAULT_CATALOG,
@@ -87,7 +91,8 @@ from Products.Reportek.RegistryManagement import (
     lookup_stats,
     prefetch_requests,
 )
-from Products.Reportek.RepUtils import getToolByName
+from Products.Reportek.events import LocalRolesChangedEvent
+from Products.Reportek.RepUtils import getToolByName, safe_redirect_url
 from Products.Reportek.permissions import audit_envelopes
 
 # product imports
@@ -285,7 +290,6 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         {"id": "webq_before_edit_page", "type": "string", "mode": "w"},
         {"id": "UNS_server", "type": "string", "mode": "w"},
         {"id": "UNS_username", "type": "string", "mode": "w"},
-        {"id": "UNS_password", "type": "string", "mode": "w"},
         {"id": "UNS_channel_id", "type": "string", "mode": "w"},
         {"id": "UNS_notification_types", "type": "lines", "mode": "w"},
         {"id": "QA_application", "type": "string", "mode": "w"},
@@ -309,6 +313,16 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
     # linked to it
     QA_application = ""
     qa_httpres = False
+    # whether runQAScript may return the output of a QA script itself
+    # (return_inline), not the page of its result
+    qa_return_inline = False
+    # whether users acting on workflow steps directly must hold the step's
+    # roles: off, log (only report who would be refused) or enforce, the
+    # default (an engine keeps the value saved on its properties page)
+    workflow_role_check = constants.WORKFLOW_ROLE_CHECK_ENFORCE
+    # the accounts the QA service delivers results with; checked as
+    # workflow_role_check says
+    qa_service_accounts = ()
     exp_httpres = False
     globally_restricted_site = False
     cr_rmq = False
@@ -337,7 +351,8 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
     clamd_host = ""
     clamd_port = 3310
     clamd_timeout = None
-    clam_max_file_size = None
+    # bytes; bigger files are not scanned (see CLAMAV_FAIL_MODE)
+    clam_max_file_size = DEFAULT_CLAM_MAX_FILE_SIZE
 
     def all_meta_types(self, interfaces=None):
         """
@@ -486,6 +501,22 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             return True
         # The closing date is a reporting day: it ends when the day does.
         return bool(open_until and now > open_until.latestTime())
+
+    security.declareProtected(view_management_screens, "workflow_role_check_warning")
+
+    @zpublish(False)
+    def workflow_role_check_warning(self):
+        """What to warn of while the roles of the users acting on workflow
+        steps are not enforced, or None."""
+        mode = self.workflow_role_check
+        if mode == constants.WORKFLOW_ROLE_CHECK_ENFORCE:
+            return None
+        return (
+            "The roles of users acting on workflow steps are not enforced"
+            " (workflow role check: %s): a user without a step's roles can"
+            " still act on it. Set it to Enforce once the QA service accounts"
+            " are listed." % mode
+        )
 
     security.declarePublic("lock_closed_since")
 
@@ -726,6 +757,18 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         )
         self.QA_application = self.REQUEST.get("QA_application", self.QA_application)
         self.qa_httpres = bool(self.REQUEST.get("qa_httpres", False))
+        self.qa_return_inline = bool(self.REQUEST.get("qa_return_inline", False))
+        role_check = self.REQUEST.get("workflow_role_check", self.workflow_role_check)
+        if role_check in constants.WORKFLOW_ROLE_CHECK_MODES:
+            self.workflow_role_check = role_check
+        if "qa_service_accounts" in self.REQUEST.form:
+            self.qa_service_accounts = tuple(
+                account.strip()
+                for account in RepUtils.utConvertToList(
+                    self.REQUEST.form["qa_service_accounts"]
+                )
+                if account.strip()
+            )
         self.exp_httpres = bool(self.REQUEST.get("exp_httpres", False))
         self.globally_restricted_site = bool(
             self.REQUEST.get("globally_restricted_site", self.globally_restricted_site)
@@ -895,6 +938,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                 self.clamd_host,
                 self.clamd_port,
                 self.clamd_timeout,
+                self.clam_max_file_size,
             )
         return self._AVService
 
@@ -978,6 +1022,8 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                         "Owner",
                     ],
                 )
+                # what is inside no longer lists the old owner as allowed
+                notify(LocalRolesChangedEvent(obj, {"Owner"}))
 
     @zpublish(False)
     def create_subcollection(
@@ -1739,8 +1785,14 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             workitems.object_list = [ob.getObject() for ob in workitems.object_list]
             return workitems
 
+    security.declareProtected("View", "zipEnvelopes")
+
     def zipEnvelopes(self, envelopes=[], REQUEST=None, RESPONSE=None):
-        """Zip several envelopes together with the metadata"""
+        """Zip several envelopes together with the metadata
+
+        Only the released envelopes the user can view are added, and their
+        history only for logged in users, as on the envelope.
+        """
         from . import zip_content
 
         envelopes = RepUtils.utConvertToList(envelopes)
@@ -1750,6 +1802,8 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
 
         # get envelopes
         env_objs = [self.unrestrictedTraverse(env, None) for env in envelopes]
+        security_manager = getSecurityManager()
+        with_history = security_manager.getUser().getUserName() != "Anonymous User"
 
         # The zip is built in a file that is removed when it is closed, with
         # the documents added as they are read. The file is the body of the
@@ -1760,7 +1814,9 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         try:
             with ZipFile(tmpfile, "w", ZIP_DEFLATED) as outzd:
                 for env_ob in env_objs:
-                    if env_ob is None:
+                    if env_ob is None or not security_manager.checkPermission(
+                        view, env_ob
+                    ):
                         continue
 
                     if env_ob.released:
@@ -1778,11 +1834,18 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                                         for chunk in RepUtils.iter_file_data(doc_file):
                                             zip_entry.write(chunk)
 
-                        for name, content in (
+                        texts = [
                             ("metadata.txt", zip_content.get_metadata_content(env_ob)),
                             ("README.txt", zip_content.get_readme_content(env_ob)),
-                            ("history.txt", zip_content.get_history_content(env_ob)),
-                        ):
+                        ]
+                        if with_history:
+                            texts.append(
+                                (
+                                    "history.txt",
+                                    zip_content.get_history_content(env_ob),
+                                )
+                            )
+                        for name, content in texts:
                             if isinstance(content, str):
                                 content = content.encode("utf-8")
                             outzd.writestr(
@@ -1996,7 +2059,10 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         os.path.join(package_home(globals()), "zpt/engine/subscriptions.zpt")
     )
 
-    security.declareProtected("View", "uns_settings")
+    # a secret: not readable by URL or restricted code
+    security.declarePrivate("UNS_password")
+
+    security.declareProtected(view_management_screens, "uns_settings")
     uns_settings = PageTemplateFile(
         os.path.join(package_home(globals()), "zpt/engine/unsinterface.zpt")
     )
@@ -2011,12 +2077,26 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         """List all migrations applied to this deployment and their details"""
         do_update = self.REQUEST.form.get("update")
         if do_update:
+            if self.REQUEST["REQUEST_METHOD"] != "POST":
+                raise BadRequest("Updates are applied with POST.")
+            CheckAuthenticator(self.REQUEST)
+            done_rows, todo_rows = self._migration_rows()
+            pending = [row["name"] for row in todo_rows if row["applicable"]]
+            if do_update not in pending:
+                raise BadRequest("Not an update that can be applied here.")
             upd_module = importlib.import_module(
                 ".".join(["Products.Reportek.updates", do_update])
             )
             app = self.unrestrictedTraverse("/")
             upd_module.update(app)
 
+        done_rows, todo_rows = self._migration_rows()
+        return self._migration_table(
+            todo_migrationRows=todo_rows, done_migrationRows=done_rows
+        )
+
+    def _migration_rows(self):
+        """The applied updates and the ones not applied yet."""
         migs = getattr(self, constants.MIGRATION_ID)
         migs = sorted(migs.values(), key=lambda o: o.current_ts, reverse=True)
         done_rows = []
@@ -2055,9 +2135,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                     }
                 )
         todo_rows = sorted(todo_rows, key=lambda o: o.get("version"), reverse=True)
-        return self._migration_table(
-            todo_migrationRows=todo_rows, done_migrationRows=done_rows
-        )
+        return done_rows, todo_rows
 
     _registry_cache = PageTemplateFile(
         os.path.join(package_home(globals()), "zpt/engine/registry_cache.zpt")
@@ -2357,9 +2435,15 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         UNS_password_confirmation,
         UNS_channel_id,
         UNS_notification_types,
+        UNS_password_clear=False,
         REQUEST=None,
     ):
-        """Edit the UNS related properties"""
+        """Edit the UNS related properties
+
+        The form never shows the stored password. It is kept when both
+        password fields are left empty and removed with UNS_password_clear.
+        Emptying the server URL stops the calls to UNS.
+        """
         if UNS_password != UNS_password_confirmation:
             if REQUEST is not None:
                 REQUEST.RESPONSE.redirect(
@@ -2369,7 +2453,10 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             return 0
         self.UNS_server = UNS_server
         self.UNS_username = UNS_username
-        self.UNS_password = UNS_password  # betterleaks:allow (attribute assignment)
+        if UNS_password_clear:
+            self.UNS_password = ""
+        elif UNS_password:
+            self.UNS_password = UNS_password  # betterleaks:allow (attribute assignment)
         self.UNS_channel_id = UNS_channel_id
         self.UNS_notification_types = [x for x in UNS_notification_types if x != ""]
         if REQUEST is not None:
@@ -2387,11 +2474,20 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
     def get_uns_xmlrpc_server(self):
         if self.uns_notifications_enabled():
             url = self.UNS_server + "/rpcrouter"
-            if self.UNS_username:
-                frag = "%s:%s@" % (self.UNS_username, self.UNS_password)
-                url = url.replace("http://", "http://" + frag)
-                url = url.replace("https://", "https://" + frag)
-            return xmlrpc.client.Server(url)
+            if not self.UNS_username:
+                return xmlrpc.client.Server(url)
+            # the credentials go in a header: xmlrpc.client shows the URL,
+            # with any user:password in it, in its errors and repr
+            credentials = "%s:%s" % (self.UNS_username, self.UNS_password)
+            authorization = "Basic " + base64.b64encode(
+                credentials.encode("utf-8")
+            ).decode("ascii")
+            if url.lower().startswith("https://"):
+                transport_class = xmlrpc.client.SafeTransport
+            else:
+                transport_class = xmlrpc.client.Transport
+            transport = transport_class(headers=[("Authorization", authorization)])
+            return xmlrpc.client.Server(url, transport=transport)
 
     def get_ecas_userid(self, username):
         ecas_path = "/acl_users/" + ECAS_ID
@@ -2526,11 +2622,21 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                     )
                 return (1, "")
         except Exception as err:
+            logger.warning("Unable to make the UNS subscription: %s", err)
             if REQUEST is not None:
+                if isinstance(err, XMLRPCFault):
+                    # UNS refused it and says why
+                    message = (
+                        "Your subscription could not be made: %s" % err.faultString
+                    )
+                else:
+                    # the details stay in the log
+                    message = (
+                        "Your subscription could not be made. Please try again later."
+                    )
                 REQUEST.RESPONSE.redirect(
-                    """subscriptions_html?info_title=Error&info_msg=Your """
-                    """subscription could not be made because of the """
-                    """following error: %s""" % str(err)
+                    "subscriptions_html?"
+                    + urlencode({"info_title": "Error", "info_msg": message})
                 )
             return (0, str(err))
 
@@ -2672,9 +2778,12 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
 
     security.declareProtected("View", "messageDialog")
 
-    def messageDialog(self, message="", action="", REQUEST=None):
+    def messageDialog(self, message="", action="", params=None, REQUEST=None):
         """displays a message dialog"""
-        return self.message_dialog(message=message, action=action)
+        if action:
+            # the dialog's OK goes there: only on this site
+            action = RepUtils.safe_redirect_url(action, self)
+        return self.message_dialog(message=message, action=action, params=params)
 
     message_dialog = PageTemplateFile(
         os.path.join(package_home(globals()), "zpt/message_dialog.zpt")
@@ -2752,10 +2861,13 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         if new_lang:
             new_lang = normalize_lang(new_lang)
             self.REQUEST.RESPONSE.setCookie("reportek_language", new_lang, path="/")
-            self.REQUEST.RESPONSE.redirect(self.REQUEST["HTTP_REFERER"])
+            self.REQUEST.RESPONSE.redirect(
+                safe_redirect_url(self.REQUEST.get("HTTP_REFERER", ""), self)
+            )
 
     if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR:
-        security.declareProtected("View", "validate_auditor")
+        # called by the envelope methods, which check the permissions
+        security.declarePrivate("validate_auditor")
 
         def validate_auditor(self, **kwargs):
             """Validate auditor."""
@@ -2766,7 +2878,8 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             data.update(kwargs)
             return json.dumps(self.FGASRegistryAPI.check_auditor(**data))
 
-        security.declareProtected("View", "assign_for_audit")
+        # called by the envelope methods, which check the permissions
+        security.declarePrivate("assign_for_audit")
 
         def assign_for_audit(self, data):
             """Assign envelope for audit."""
@@ -2776,7 +2889,8 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             self.REQUEST.RESPONSE.setStatus(200)
             return json.dumps(self.FGASRegistryAPI.assign(data))
 
-        security.declareProtected("View", "unassign_for_audit")
+        # called by the envelope methods, which check the permissions
+        security.declarePrivate("unassign_for_audit")
 
         def unassign_for_audit(self, data):
             """Unassign envelope for audit."""
@@ -2786,7 +2900,8 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             self.REQUEST.RESPONSE.setStatus(200)
             return json.dumps(self.FGASRegistryAPI.unassign(data))
 
-        security.declareProtected("View", "get_ecr_audit_envelopes")
+        # called by the envelope methods, which check the permissions
+        security.declarePrivate("get_ecr_audit_envelopes")
 
         def get_ecr_audit_envelopes(self, src_env):
             """Get audit envelopes for ECR."""
@@ -3083,6 +3198,14 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                 if brains:
                     env_objs = [brain.getObject() for brain in brains]
 
+        # only the envelopes the user can view
+        security_manager = getSecurityManager()
+        env_objs = [
+            obj
+            for obj in env_objs
+            if obj is not None and security_manager.checkPermission(view, obj)
+        ]
+
         wb = xlwt.Workbook()
         sheet = wb.add_sheet("Results")
         header = dict(RepUtils.write_xls_header(sheet))
@@ -3200,6 +3323,27 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                         break
 
         return result
+
+    @staticmethod
+    def _sync_local_roles(local_c, local_roles):
+        """Give each entity of local_roles its roles on local_c; return the
+        ones that changed. Roles are only replaced, never all removed."""
+        roles_info = {}
+        revoked = set()
+        for entity, roles in local_roles:
+            cur_roles = local_c.get_local_roles_for_userid(entity)
+            if tuple(roles) != cur_roles:
+                # We're not removing roles from clients
+                # local_c.manage_delLocalRoles([entity])
+                if roles:
+                    roles_info[entity] = roles
+                    local_c.manage_setLocalRoles(entity, roles)
+                    revoked |= set(cur_roles or ()) - set(roles)
+                    logger.info("[SYNC] Setting roles: {} for {}".format(roles, entity))
+        if revoked:
+            # what is inside no longer lists them as allowed: once for all
+            notify(LocalRolesChangedEvent(local_c, revoked))
+        return roles_info
 
     security.declareProtected(view_management_screens, "sync_collection")
 
@@ -3338,25 +3482,9 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                                     local_c.absolute_url(), col_args
                                 )
                             )
-                    roles_info = {}
-                    # Sync roles
-                    for roleinfo in metadata.get("local_roles"):
-                        entity, roles = roleinfo
-                        cur_roles = local_c.get_local_roles_for_userid(entity)
-                        if tuple(roles) != cur_roles:
-                            # We're not removing roles from clients
-                            # logger.info(
-                            #     "[SYNC] Removing roles: {} for {}".format(
-                            #         cur_roles, entity))
-                            # local_c.manage_delLocalRoles([entity])
-                            if roles:
-                                roles_info[entity] = roles
-                                local_c.manage_setLocalRoles(entity, roles)
-                                logger.info(
-                                    "[SYNC] Setting roles: {} for {}".format(
-                                        roles, entity
-                                    )
-                                )
+                    roles_info = self._sync_local_roles(
+                        local_c, metadata.get("local_roles")
+                    )
                     if roles_info:
                         result["action"] = "modified"
                         result["collection"] = local_c.absolute_url()

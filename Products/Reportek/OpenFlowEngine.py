@@ -43,7 +43,7 @@ import Products
 from ZPublisher import zpublish
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek import constants
-from Products.Reportek.RepUtils import getToolByName
+from Products.Reportek.RepUtils import getToolByName, safe_redirect_url
 from Products.Reportek.constants import METATYPE_PROCESS, METATYPE_WORKITEM
 from Products.Reportek.permissions import manage_openflow
 
@@ -428,7 +428,9 @@ class OpenFlowEngine(Folder, Toolz):
         """removes specified process"""
         self.manage_delObjects(proc_ids)
         if REQUEST:
-            REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+            REQUEST.RESPONSE.redirect(
+                safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+            )
 
     @zpublish(False)
     def getPushRoles(self, process_id, activity_id):
@@ -494,7 +496,9 @@ class OpenFlowEngine(Folder, Toolz):
             self._applications.pop(name, None)
         self._p_changed = 1
         if REQUEST:
-            REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+            REQUEST.RESPONSE.redirect(
+                safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+            )
 
     security.declareProtected(manage_openflow, "editApplication")
 

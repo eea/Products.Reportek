@@ -16,7 +16,7 @@ from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek import constants
 from Products.Reportek.CatalogAware import CatalogAware
 from Products.Reportek.interfaces import IProcess
-from Products.Reportek.RepUtils import getToolByName
+from Products.Reportek.RepUtils import getToolByName, safe_redirect_url
 from Products.Reportek.constants import (
     METATYPE_ACTIVITY,
     METATYPE_PROCESS,
@@ -366,7 +366,9 @@ class process(CatalogAware, Folder):
         t = transition(id, From, To, condition, description)
         self._setObject(t.id, t)
         if REQUEST:
-            REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+            REQUEST.RESPONSE.redirect(
+                safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+            )
 
     security.declareProtected(manage_openflow, "manage_delObjects")
 
@@ -389,7 +391,9 @@ class process(CatalogAware, Folder):
                 wi_obj.aq_parent.falloutWorkitem(wi.id)
         Folder.manage_delObjects(self, ids)
         if REQUEST:
-            REQUEST.RESPONSE.redirect(REQUEST.HTTP_REFERER)
+            REQUEST.RESPONSE.redirect(
+                safe_redirect_url(REQUEST.get("HTTP_REFERER", ""), self)
+            )
 
     security.declarePublic("workflow_graph_help")
 

@@ -18,7 +18,7 @@
 # Contributor(s):
 # Cornel Nitu, Eau de Web
 
-import os
+import html
 import re
 from copy import deepcopy
 
@@ -26,14 +26,15 @@ import requests
 from AccessControl import ClassSecurityInfo, Unauthorized, getSecurityManager
 from AccessControl.class_init import InitializeClass
 from AccessControl.Permissions import view, view_management_screens
+from Acquisition import aq_inner, aq_parent
 from OFS.SimpleItem import SimpleItem
-from zExceptions import BadRequest, Redirect
+from zExceptions import BadRequest
 from ZODB.POSException import POSKeyError
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek.blob import StorageError
 
-from . import RepUtils, blob, constants
+from . import RepUtils, blob
 from .conversion_registry import request_params
 
 __doc__ = """
@@ -80,41 +81,15 @@ def validate_file_url(file_url):
     Only relative Zope paths are allowed. Absolute URLs with a scheme
     (e.g. http://, https://, ftp://) are rejected.
     """
-    if file_url and isinstance(file_url, str) and _SCHEME_RE.match(file_url):
-        raise BadRequest("External URLs are not allowed in the file parameter.")
+    if file_url and isinstance(file_url, str):
+        stripped = file_url.strip()
+        if _SCHEME_RE.match(stripped) or stripped.startswith("//") or "\\" in stripped:
+            raise BadRequest("External URLs are not allowed in the file parameter.")
 
 
-manage_addConverterForm = PageTemplateFile("zpt/converters/item_add.zpt", globals())
-
-
-def manage_addConverter(
-    self,
-    id,
-    title="",
-    convert_url="",
-    ct_input="",
-    ct_output="",
-    ct_schema="",
-    ct_extraparams="",
-    description="",
-    suffix="",
-    REQUEST=None,
-):
-    """add a new converter object"""
-    ob = Converter(
-        id,
-        title,
-        convert_url,
-        ct_input,
-        ct_output,
-        ct_schema,
-        RepUtils.utConvertLinesToList(ct_extraparams),
-        description,
-        suffix,
-    )
-    self._setObject(id, ob)
-    if REQUEST is not None:
-        return self.manage_main(self, REQUEST, update_menu=1)
+# Converter objects can no longer be added through the web: their convert_url
+# ran as a shell command on the Zope host. Local conversions come from the
+# local-converters service (Converters._get_local_converters).
 
 
 class Converter(SimpleItem):
@@ -205,58 +180,14 @@ class Converter(SimpleItem):
         return self.convert(*args)
 
     def convert(self, file_obj, converter_id="", output_file_name=""):
-        converter_obj = getattr(self, converter_id, None)
-
-        if file_obj is None or converter_obj is None:
-            self.REQUEST.RESPONSE.setHeader("Content-Type", "text/plain")
-            return "Converter error"
-        if file_obj.content_type[0:6] == "image/":
-            raise Redirect(file_obj.absolute_url())
-        if converter_obj.ct_output == "flash":
-            self.REQUEST.RESPONSE.redirect(
-                "%s/%s" % (file_obj.absolute_url(), converter_obj.convert_url)
-            )
-        if converter_obj.ct_output and not converter_obj.ct_output == "flash":
-            self.REQUEST.RESPONSE.setHeader("Content-Type", converter_obj.ct_output)
-
-            # generate 'filename'
-            if not output_file_name:
-                if converter_obj.ct_output in list(constants.CONTENT_TYPES.keys()):
-                    output_file_name = "%s%s" % (
-                        file_obj.id[: file_obj.id.rfind(".")],
-                        constants.CONTENT_TYPES[converter_obj.ct_output],
-                    )
-                else:
-                    output_file_name = "convertDocument"
-
-            with file_obj.data_file.open() as doc_file:
-                tmp_copy = RepUtils.temporary_named_copy(doc_file)
-
-            with tmp_copy:
-                # generate extra-parameters
-                # the file path is set default as first parameter
-                params = [tmp_copy.name]
-                eval_map = {
-                    "file_obj": file_obj,
-                    "converter_obj": converter_obj,
-                    "REQUEST": self.REQUEST,
-                }
-                for k in converter_obj.ct_extraparams:
-                    code = compile(k, "<string>", "eval")
-                    eval_res = eval(code, {"__builtins__": {}}, eval_map)
-                    params.append(eval_res)
-
-                command = converter_obj.convert_url % tuple(params)
-                data = os.popen(command).read()
-
-            self.REQUEST.RESPONSE.setHeader(
-                "Content-Disposition", "inline; filename=%s" % output_file_name
-            )
-            return data
-
-        else:
-            self.REQUEST.RESPONSE.setHeader("Content-Type", "text/plain")
-            return "Converter error"
+        # This used to run convert_url as a shell command on the Zope host,
+        # with ct_extraparams evaluated as Python. Conversions now run only in
+        # the local-converters service (LocalHttpConverter) or remotely
+        # (RemoteConverter), which override this.
+        raise NotImplementedError(
+            "In-process conversion was removed; use the local-converters "
+            "service or a remote converter."
+        )
 
 
 class RemoteConverter(Converter):
@@ -281,14 +212,16 @@ class RemoteConverter(Converter):
         return requests.post(url, data=data, stream=stream)
 
     def convert_for_script(self, file_obj):
-        result = self._do_conversion(file_obj.absolute_url())
+        result = self._do_conversion(RepUtils.service_url(file_obj))
         result.raise_for_status()
         return result.content
 
     def convert(self, file_obj):
         result = None
         try:
-            result = self._do_conversion(file_obj.absolute_url(), stream=True)
+            # the converter fetches the file: on the site, not on the host the
+            # request names
+            result = self._do_conversion(RepUtils.service_url(file_obj), stream=True)
             result.raise_for_status()
             headers = deepcopy(result.headers)
             # Let Zope add the transfer-encoding: chuncked header if
@@ -325,9 +258,11 @@ class RemoteConverter(Converter):
             if isinstance(error, requests.HTTPError):
                 message = result.text
             else:
-                l_tmp = str.maketrans("<>", "  ")
-                message = str(error).translate(l_tmp)
-            message.replace(r"\n", "<br />")
+                message = str(error)
+            # shown as text, its lines as lines
+            message = html.escape(message)
+            for newline in ("\r\n", "\n", r"\n"):
+                message = message.replace(newline, "<br />")
             self.REQUEST.SESSION.set(
                 "note_text",
                 (
@@ -336,7 +271,12 @@ class RemoteConverter(Converter):
                 )
                 % message,
             )
-            self.REQUEST.SESSION.set("redirect_to", self.REQUEST["HTTP_REFERER"])
+            self.REQUEST.SESSION.set(
+                "redirect_to",
+                RepUtils.safe_redirect_url(
+                    self.REQUEST.get("HTTP_REFERER", ""), file_obj
+                ),
+            )
             if result is not None:
                 result.close()
             return file_obj.note()
@@ -374,6 +314,18 @@ class LocalHttpConverter(Converter):
         else:
             return file_obj
 
+    def _companion(self, container, file_name, extension):
+        """The .shx or .dbf file of a shapefile, next to it (not acquired from
+        elsewhere), if the user may view it."""
+        companion = container._getOb(".".join([file_name, extension]), None)
+        if companion is None:
+            raise BadRequest("The .%s file of this shapefile is missing" % extension)
+        if not getSecurityManager().checkPermission("View", companion):
+            raise Unauthorized(
+                "You are not allowed to view the .%s file of this shapefile" % extension
+            )
+        return companion
+
     def convert(self, file_obj, converter_id, extra_params=None):
         url = "%s%s" % (self.get_local_http_converters_url(), self.convert_url)
         # We could have a valid '' here
@@ -384,10 +336,12 @@ class LocalHttpConverter(Converter):
         file_handles = [data] if hasattr(data, "close") else []
         accepts_shp = any(["shp" in item for item in self.ct_input])
         if accepts_shp:
-            shp_container = file_obj.aq_parent
-            file_name = file_obj.id.split(".")[0]
-            shx_file = shp_container.unrestrictedTraverse(".".join([file_name, "shx"]))
-            dbf_file = shp_container.unrestrictedTraverse(".".join([file_name, "dbf"]))
+            # the folder that holds the shapefile
+            shp_container = aq_parent(aq_inner(file_obj))
+            # the name without its last extension: a.b.shp goes with a.b.shx
+            file_name = file_obj.id.rsplit(".", 1)[0]
+            shx_file = self._companion(shp_container, file_name, "shx")
+            dbf_file = self._companion(shp_container, file_name, "dbf")
             shx_data = self.get_file_data(shx_file)
             dbf_data = self.get_file_data(dbf_file)
             files["shx"] = shx_data

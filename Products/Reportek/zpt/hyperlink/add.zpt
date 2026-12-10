@@ -6,7 +6,7 @@
 
     <tal:block tal:condition="here/released">
       <p i18n:translate="">You can not add hyperlink in an envelope when it is released!</p>
-      <p><tal:block i18n:translate="">Go</tal:block> <a tal:attributes="href request/HTTP_REFERER" i18n:translate="">back</a>.</p>
+      <p><tal:block i18n:translate="">Go</tal:block> <a tal:attributes="href here/absolute_url" i18n:translate="">back</a>.</p>
     </tal:block>
     <tal:block tal:condition="python:not here.released">
       <p class="form-help" i18n:translate="">Use the form to submit hyperlink to this delivery.</p>

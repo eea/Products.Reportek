@@ -34,6 +34,7 @@ from OFS.SimpleItem import SimpleItem
 from zope.interface import implementer
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
+from Products.Reportek import RepUtils
 from Products.Reportek.interfaces import IQAApplication
 
 logger = logging.getLogger(__name__ + ".gisqa")
@@ -112,7 +113,7 @@ class RemoteRESTApplication(SimpleItem):
         # Initialize the workitem REST-QA specific extra properties
         self.__initialize(workitem_id)
 
-        envelope_url = workitem.getMySelf().absolute_url(0)
+        envelope_url = RepUtils.service_url(workitem.getMySelf())
         params = {
             "EnvelopeURL": envelope_url,
             "f": "pjson",
@@ -153,7 +154,7 @@ class RemoteRESTApplication(SimpleItem):
 
     def callApplication(self, workitem_id, REQUEST):
         workitem = getattr(self, workitem_id)
-        envelope_url = workitem.getMySelf().absolute_url(0)
+        envelope_url = RepUtils.service_url(workitem.getMySelf())
         attributes = getattr(workitem, self.app_name)
         params = {
             "f": "pjson",

@@ -12,7 +12,6 @@ from Products.Reportek.blob import StorageError
 from Products.Reportek.catalog import listAllowedAdminRolesAndUsers
 from Products.Reportek.config import (
     DEPLOYMENT_BDR,
-    DEPLOYMENT_CDR,
     REPORTEK_DEPLOYMENT,
 )
 from Products.Reportek.constants import (
@@ -25,6 +24,13 @@ from Products.Reportek.constants import (
 )
 from Products.Reportek.RepUtils import getToolByName
 from Products.Reportek.vocabularies import REPORTING_PERIOD_DESCRIPTION as rpd
+
+
+def can_view(obj):
+    """Whether the user may view obj: a restricted document or feedback of an
+    envelope they view is not for them."""
+    return bool(getSecurityManager().checkPermission("View", obj))
+
 
 logger = logging.getLogger("Reportek")
 
@@ -200,6 +206,8 @@ class EnvelopesAPI(BrowserView):
             envelope = self.context.restrictedTraverse(env_path, None)
             if envelope:
                 for doc in envelope.objectValues("Report Document"):
+                    if not can_view(doc):
+                        continue
                     archived_files = []
                     try:
                         zipfiles = envelope.getZipInfo(doc)
@@ -238,6 +246,8 @@ class EnvelopesAPI(BrowserView):
             envelope = self.context.restrictedTraverse(env_path, None)
             if envelope:
                 for fb in envelope.objectValues(METATYPE_FEEDBACK):
+                    if not can_view(fb):
+                        continue
                     fb_properties = {
                         "url": fb.absolute_url(0),
                         "title": fb.title,
@@ -256,6 +266,7 @@ class EnvelopesAPI(BrowserView):
                                 "contentType": getattr(o, "content_type", None),
                             }
                             for o in fb.objectValues(["File", "File (Blob)"])
+                            if can_view(o)
                         ],
                     }
 
@@ -365,8 +376,7 @@ class EnvelopesAPI(BrowserView):
 
     def get_security_query(self):
         """Return the query that limits the envelopes to the ones that the user
-        is allowed to view, which is empty for the deployments that are not
-        limited.
+        is allowed to view, on every deployment.
 
         The allowedRolesAndUsers index has the roles that can view an object
         and the users that hold a local role, which are also groups, so the
@@ -379,8 +389,6 @@ class EnvelopesAPI(BrowserView):
         get_middleware_access. Only the users with the roles that give access
         to the API, which are not the ones of the companies, call this.
         """
-        if REPORTEK_DEPLOYMENT not in (DEPLOYMENT_CDR, DEPLOYMENT_BDR):
-            return {}
         user = getSecurityManager().getUser()
         allowed = listAllowedAdminRolesAndUsers(user)
         if hasattr(aq_base(user), "getGroups"):
@@ -426,11 +434,30 @@ class EnvelopesAPI(BrowserView):
             return None
 
     def search_envelopes(self, catalog, query):
-        """Return the brains of the envelopes that the user is allowed to view."""
+        """Return the brains of the envelopes that the user is allowed to view.
+
+        The index narrows the search; it is not kept up to date everywhere
+        when the local roles of a collection change, so each envelope found
+        is checked too. Above MAX_RESULTS nothing is loaded: the caller only
+        answers that there are too many results."""
+        brains = self._indexed_envelopes(catalog, query)
+        if len(brains) > self.MAX_RESULTS:
+            return brains
+        return [brain for brain in brains if self._may_view(brain)]
+
+    @staticmethod
+    def _may_view(brain):
+        try:
+            envelope = brain.getObject()
+        except Exception:
+            return False
+        return bool(getSecurityManager().checkPermission("View", envelope))
+
+    def _indexed_envelopes(self, catalog, query):
+        """The brains that the allowedRolesAndUsers index (and on BDR the
+        registry middleware) let the user see."""
         security = self.get_security_query()
         brains = list(catalog.searchResults(**dict(query, **security)))
-        if not security:
-            return brains
         access = self.get_middleware_access(getSecurityManager().getUser())
         if access is None:
             return brains

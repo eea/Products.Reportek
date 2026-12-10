@@ -681,8 +681,13 @@ class EnvelopeMetadataTest(BaseUnitTest):
     def test_inline_xml_document(self):
         upload_file = create_upload_file('<foo title="bar"/>', "baz.xml")
         add_document(self.envelope, upload_file)
+        # a user who may view the file
+        security = Mock()
+        security.checkPermission.return_value = True
 
-        with patch.object(self.envelope, "canViewContent"):
+        with patch.object(self.envelope, "canViewContent"), patch(
+            "Products.Reportek.XMLMetadata.getSecurityManager", return_value=security
+        ):
             envelope_el = get_xml_metadata(self.envelope, inline="true")
 
         xml_instance_list = envelope_el.xpath("//instance")
@@ -695,11 +700,29 @@ class EnvelopeMetadataTest(BaseUnitTest):
         self.assertEqual(xml_instance[0].tag, "foo")
         self.assertEqual(xml_instance[0].attrib["title"], "bar")
 
+    def test_a_file_the_user_may_not_view_is_not_inlined(self):
+        upload_file = create_upload_file('<secret value="42"/>', "restricted.xml")
+        add_document(self.envelope, upload_file)
+        security = Mock()
+        security.checkPermission.return_value = False
+
+        with patch.object(self.envelope, "canViewContent"), patch(
+            "Products.Reportek.XMLMetadata.getSecurityManager", return_value=security
+        ):
+            envelope_el = get_xml_metadata(self.envelope, inline="true")
+
+        self.assertEqual(envelope_el.xpath("//instance"), [])
+        self.assertEqual(envelope_el.xpath("//secret"), [])
+        [xml_file] = envelope_el.xpath("//file")
+        self.assertEqual(xml_file.attrib["name"], "restricted.xml")
+
 
 class EnvelopeCustomDataflowsXmlTest(BaseUnitTest):
     def setUp(self):
         self.root = create_fake_root()
         self.envelope = create_envelope(self.root)
+        # a public site: anonymous users can view the files
+        self.root.manage_permission("View", ["Anonymous"], acquire=1)
 
     def test_custom_dataflows_xml(self):
         upload_file = create_upload_file('<foo title="bar"/>', "baz.xml")
@@ -707,6 +730,41 @@ class EnvelopeCustomDataflowsXmlTest(BaseUnitTest):
         dom = self.envelope.getFormContentAsXML("baz.xml")
         self.assertEqual(dom.firstChild.nodeName, "foo")
         self.assertEqual(dom.firstChild.attributes["title"].value, "bar")
+
+    def test_a_file_the_user_may_not_view_is_not_read(self):
+        upload_file = create_upload_file('<foo title="bar"/>', "baz.xml")
+        add_document(self.envelope, upload_file)
+        self.envelope["baz.xml"].manage_permission("View", ["Manager"], acquire=0)
+        # as a file that is not there
+        with self.assertRaises(TypeError):
+            self.envelope.getFormContentAsXML("baz.xml")
+        with self.assertRaises(TypeError):
+            self.envelope.getFormContentAsXML("missing.xml")
+
+    def test_the_zones_of_a_region_from_files_the_user_may_not_view(self):
+        form2 = (
+            "<form2><form2-row><region-name>R1</region-name>"
+            "<full-zone-name>Secret zone</full-zone-name>"
+            "<zone-code>Z1</zone-code></form2-row></form2>"
+        )
+        add_document(self.envelope, create_upload_file(form2, "form2.xml"))
+        add_document(
+            self.envelope,
+            create_upload_file(
+                "<f><reporting-regions><region>R1</region></reporting-regions></f>",
+                "form5.xml",
+            ),
+        )
+        self.envelope.REQUEST = Mock()
+        found = self.envelope.getZonesForRegion("form5.xml")
+        self.assertIn("<code>Z1</code>", found)
+        self.envelope["form2.xml"].manage_permission("View", ["Manager"], acquire=0)
+        self.assertNotIn("Secret zone", self.envelope.getZonesForRegion("form5.xml"))
+
+    def test_not_for_restricted_code(self):
+        from Products.Reportek.Envelope import Envelope
+
+        self.assertEqual(Envelope.getFormContentAsXML__roles__, ())
 
 
 class ActivityFindsApplicationTestCase(WorkflowTestCase):
@@ -1169,6 +1227,7 @@ class EnvelopeRdfTestCase(BaseTest, ConfigureReportek):
         self.feed.postingdate = postingdate
         self.feed2.postingdate = postingdate
         self.link = add_hyperlink(self.envelope, "hyper/link")
+        self.link.upload_time = Mock(return_value=DateTime("2014/05/02 09:58:43 UTC"))
         self.envelope._content_registry_ping = Mock()
 
     def test_subobjectsForContentRegistry(self):

@@ -60,7 +60,7 @@ from ZPublisher import zpublish
 from ZPublisher.HTTPRequest import FileUpload
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
-from Products.Reportek import IconShow, RepUtils
+from Products.Reportek import IconShow, RepUtils, qa
 
 # Product imports
 from Products.Reportek.blob import FileContainer, StorageError
@@ -71,7 +71,6 @@ from Products.Reportek.constants import (
     DEFAULT_CATALOG,
     ENGINE_ID,
     METATYPE_DOCUMENT,
-    QAREPOSITORY_ID,
 )
 from Products.Reportek.interfaces import IDocument
 from Products.Reportek.modification_date import set_reportek_modification_date
@@ -82,7 +81,7 @@ from Products.Reportek.RepUtils import (
     refuse_when_frozen,
 )
 from Products.Reportek.XMLInfoParser import SchemaError, detect_schema
-from Products.Reportek.zip_content import ZZipFile, ZZipFileRaw
+from Products.Reportek.zip_content import SizeCappedReader, ZZipFile, ZZipFileRaw
 from Products.Reportek.permissions import change_envelopes
 
 __version__ = "$Rev$"[6:-2]
@@ -502,6 +501,8 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
 
     security.declareProtected("Change Feedback", "set_accept_time")
 
+    # set with the forms of the envelope (POST); scripts call it
+    @zpublish(False)
     def set_accept_time(self, totime=1):
         """Sets the accept time or clears it if totime != 1"""
         if totime == 1:
@@ -1005,7 +1006,7 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         """Returns a list of QA script labels.
         which can be manually run against the contained XML files
         """
-        return getattr(self, QAREPOSITORY_ID).canRunQAOnFiles([self])
+        return qa.can_run_qa_on_files(self, [self])
 
     security.declareProtected("View", "view_image_or_file")
 
@@ -1324,6 +1325,7 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         REQUEST=None,
     ):
         """Manage the edited values"""
+        RepUtils.check_file_edit(self, "change files")
         if content_type is not None:
             self.content_type = content_type
         if xml_schema_location is not None:
@@ -1364,13 +1366,16 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         self._hash = value
 
     @zpublish(False)
-    def generate_hash(self):
-        """Generate a sha256 hash for the file"""
+    def generate_hash(self, limit=None):
+        """Generate a sha256 hash for the file; with `limit`, refuse a file
+        bigger than that once unpacked"""
 
         BLOCK_SIZE = 65536  # The size of each read from the file
 
         file_hash = hashlib.sha256()
         with self.data_file.open("rb") as f:
+            if limit is not None:
+                f = SizeCappedReader(f, limit, name=self.getId())
             fb = f.read(BLOCK_SIZE)
             while len(fb) > 0:  # While there is still data being read
                 file_hash.update(fb)  # Update the hash
@@ -1387,6 +1392,7 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         self, file="", content_type="", REQUEST=None, preserve_mtime=False
     ):
         """Upload file from local directory"""
+        RepUtils.check_file_edit(self, "change files")
 
         if not content_type:
             content_type = self._get_content_type(file)
@@ -1417,16 +1423,26 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
                     data = data.encode("utf-8")
                 data_file_handle.write(data)
 
+        # a file of a zip archive is unpacked as it is read: read no more of it
+        # than the archive said it holds
+        limit = orig_size if isinstance(file, ZZipFile) else None
         with self.data_file.open("rb") as data_file_handle:
+            if limit is not None:
+                data_file_handle = SizeCappedReader(
+                    data_file_handle, limit, name=self.getId()
+                )
             engine = getattr(self, ENGINE_ID, None)
             if engine:
-                engine.AVService.scan(data_file_handle, filename=self.getId())
+                # the size unpacked: a file stored compressed cannot tell it
+                engine.AVService.scan(
+                    data_file_handle, filesize=orig_size, filename=self.getId()
+                )
             if self.content_type == CONTENT_TYPE_XML:
                 self.xml_schema_location = detect_schema(data_file_handle)
             else:
                 self.xml_schema_location = ""
 
-        self.generate_hash()
+        self.generate_hash(limit)
         self.accept_time = None
         self.logUpload()
         # update ZCatalog
