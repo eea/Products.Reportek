@@ -1,8 +1,8 @@
 Changelog
 =========
 
-101.6-dev0 - (unreleased)
----------------------------
+102.0 - (2026-12-10)
+--------------------
 * security: the properties page of ReportekEngine and the log at startup
         warn while the roles of users acting on workflow steps are not
         enforced; add tests
