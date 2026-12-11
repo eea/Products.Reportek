@@ -1,6 +1,16 @@
 Changelog
 =========
 
+102.1 - (2026-12-11)
+--------------------
+* feature: the CAS plugin and the registry cache use REDIS_PASSWORD too,
+        like the sessions, when they connect to REDIS_URL (a
+        REGISTRY_CACHE_URL is used as is); add tests
+* feature: the session store (Redis / Valkey) may require a password,
+        given in the optional REDIS_PASSWORD, which is added to REDIS_URL
+        (keeping its user name); without it REDIS_URL is used as is; the
+        REDIS_URL logged at start never shows the password; add tests
+
 102.0 - (2026-12-10)
 --------------------
 * security: the properties page of ReportekEngine and the log at startup

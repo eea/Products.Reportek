@@ -55,6 +55,7 @@ except ImportError:  # pragma: no cover - buildout should provide python-cas
 
 from Products.Reportek.config import DEPLOYMENT_BDR, REPORTEK_DEPLOYMENT
 from Products.Reportek.constants import ECAS_ID
+from Products.Reportek.redis_url import redis_url
 
 LOG = logging.getLogger("Products.Reportek.ReportekCASPlugin")
 # on a request: the URL of its page without the CAS ticket, to send the
@@ -420,7 +421,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
                         del storage[name][key]
 
     def _redisClient(self):
-        url = os.environ.get("REDIS_URL")
+        url = redis_url()
         if not url:
             return None
         disabled_until = getattr(self, "_v_redisDisabledUntil", 0)

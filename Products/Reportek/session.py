@@ -5,6 +5,8 @@ from beaker.middleware import SessionMiddleware
 from zope.component import adapter
 from ZPublisher.interfaces import IPubStart
 
+from Products.Reportek.redis_url import redacted, redis_url
+
 SESSION_KEY = "beaker.session"
 
 logger = logging.getLogger("Products.Reportek.session")
@@ -34,10 +36,15 @@ def beaker_session_filter_factory(app, global_conf, **local_conf):
         )
         return app
 
-    redis_url = os.environ.get("REDIS_URL", "redis://redis:6379/0")
+    # REDIS_PASSWORD, when set, is added to REDIS_URL (Redis / Valkey with
+    # requirepass); without it the URL is used as is
+    url = redis_url("redis://redis:6379/0")
     secret = os.environ.get("SESSION_SECRET", "secret_key")
 
-    logger.info("Injecting Beaker session backend via Redis: {0}".format(redis_url))
+    logger.info(
+        "Injecting Beaker session backend via Redis: %s",
+        redacted(url),
+    )
 
     timeout = int(os.environ.get("SESSION_MANAGER_TIMEOUT", "30")) * 60
     cookie_expires_env = os.environ.get("SESSION_COOKIE_EXPIRES", "true").lower()
@@ -51,7 +58,7 @@ def beaker_session_filter_factory(app, global_conf, **local_conf):
     # Configure Beaker to use Redis
     session_opts = {
         "session.type": "ext:redis",
-        "session.url": redis_url,
+        "session.url": url,
         "session.secret": secret,
         "session.key": SESSION_KEY,
         "session.auto": True,

@@ -19,7 +19,8 @@ of the pod keeps, no more:
   while. Nothing waits for Valkey for longer than a fraction of a second.
 
 It is off unless REGISTRY_SHARED_CACHE is set. The address is
-REGISTRY_CACHE_URL, or REDIS_URL, the Valkey of the sessions.
+REGISTRY_CACHE_URL, or REDIS_URL (with REDIS_PASSWORD), the Valkey of the
+sessions.
 """
 
 import hashlib
@@ -32,6 +33,8 @@ import threading
 import zlib
 from time import sleep, time
 from urllib.parse import urlsplit
+
+from Products.Reportek.redis_url import redis_url
 
 logger = logging.getLogger("Reportek")
 
@@ -103,7 +106,9 @@ class SharedCache:
         return self._given is not None or (_enabled_in_env() and bool(self._url()))
 
     def _url(self):
-        return os.environ.get("REGISTRY_CACHE_URL") or os.environ.get("REDIS_URL")
+        # REGISTRY_CACHE_URL as is (it carries its own password, if any);
+        # REDIS_URL with REDIS_PASSWORD, like the sessions
+        return os.environ.get("REGISTRY_CACHE_URL") or redis_url()
 
     def _secret(self):
         secret = os.environ.get("SESSION_SECRET")
