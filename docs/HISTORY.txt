@@ -1,8 +1,8 @@
 Changelog
 =========
 
-102.1-dev0 - (unreleased)
----------------------------
+102.1 - (2026-12-11)
+--------------------
 * feature: the CAS plugin and the registry cache use REDIS_PASSWORD too,
         like the sessions, when they connect to REDIS_URL (a
         REGISTRY_CACHE_URL is used as is); add tests
