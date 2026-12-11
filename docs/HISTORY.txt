@@ -1,6 +1,9 @@
 Changelog
 =========
 
+102.2-dev0 - (unreleased)
+---------------------------
+
 102.1 - (2026-12-11)
 --------------------
 * feature: the CAS plugin and the registry cache use REDIS_PASSWORD too,
