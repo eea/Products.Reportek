@@ -655,3 +655,45 @@ class RegistryLookupsTest(unittest.TestCase):
         userdata = {"username": "a", "ecas_id": "e1"}
         self.assertIsNotNone(self.middleware.paths_request("e1", userdata=userdata))
         self.assertIsNotNone(self.bdr.user_details_request("a"))
+
+
+class ValkeyAddressTest(unittest.TestCase):
+    """The address the cache connects to: REDIS_URL gets REDIS_PASSWORD,
+    REGISTRY_CACHE_URL is used as is."""
+
+    # test passwords start with "fixture-" (allowlisted in .gitleaks.toml)
+
+    def _connect(self, **env):
+        clean = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("REDIS_") and k != "REGISTRY_CACHE_URL"
+        }
+        clean.update(SECRET, REGISTRY_SHARED_CACHE="1", **env)
+        with patch.dict(os.environ, clean, clear=True), patch(
+            "redis.Redis.from_url"
+        ) as from_url:
+            cache = SharedCache()
+            cache._valkey()
+            address = cache._address()
+        return from_url.call_args[0][0], address
+
+    def test_redis_url_without_password(self):
+        url, address = self._connect(REDIS_URL="redis://valkey:6379/0")
+        self.assertEqual(url, "redis://valkey:6379/0")
+        self.assertEqual(address, "valkey:6379/0")
+
+    def test_redis_url_with_redis_password(self):
+        url, address = self._connect(
+            REDIS_URL="redis://valkey:6379/0", REDIS_PASSWORD="fixture-pw"
+        )
+        self.assertEqual(url, "redis://:fixture-pw@valkey:6379/0")
+        self.assertEqual(address, "valkey:6379/0")
+
+    def test_registry_cache_url_is_used_as_is(self):
+        url, _ = self._connect(
+            REGISTRY_CACHE_URL="redis://other:6379/3",
+            REDIS_URL="redis://valkey:6379/0",
+            REDIS_PASSWORD="fixture-pw",
+        )
+        self.assertEqual(url, "redis://other:6379/3")

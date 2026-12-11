@@ -1,3 +1,4 @@
+import os
 import pickle
 import unittest
 from unittest.mock import patch
@@ -429,6 +430,32 @@ class TestReportekCASPlugin(unittest.TestCase):
         self.assertNotEqual(session.getId(), logged_out_id)
         self.assertIsNotNone(self.plugin.getAssertion(session))
         self.assertFalse(self.plugin._isSessionRevoked(session))
+
+    def _redis_from_url(self, env):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("REDIS_")}
+        clean.update(env)
+        with patch.dict(os.environ, clean, clear=True), patch(
+            "redis.from_url"
+        ) as from_url:
+            client = self.plugin._redisClient()
+        return client, from_url
+
+    def test_redis_client_without_password(self):
+        client, from_url = self._redis_from_url({"REDIS_URL": "redis://valkey:6379/0"})
+        from_url.assert_called_once_with("redis://valkey:6379/0")
+        self.assertIs(client, from_url.return_value)
+
+    def test_redis_client_with_redis_password(self):
+        # test passwords start with "fixture-" (allowlisted in .gitleaks.toml)
+        _, from_url = self._redis_from_url(
+            {"REDIS_URL": "redis://valkey:6379/0", "REDIS_PASSWORD": "fixture-pw"}
+        )
+        from_url.assert_called_once_with("redis://:fixture-pw@valkey:6379/0")
+
+    def test_no_redis_client_without_redis_url(self):
+        client, from_url = self._redis_from_url({"REDIS_PASSWORD": "fixture-pw"})
+        self.assertIsNone(client)
+        from_url.assert_not_called()
 
 
 class TestReportekCASImport(unittest.TestCase):

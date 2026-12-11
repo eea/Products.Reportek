@@ -1,10 +1,11 @@
 import logging
 import os
-from urllib.parse import quote, urlsplit, urlunsplit
 
 from beaker.middleware import SessionMiddleware
 from zope.component import adapter
 from ZPublisher.interfaces import IPubStart
+
+from Products.Reportek.redis_url import redacted, redis_url
 
 SESSION_KEY = "beaker.session"
 
@@ -13,29 +14,6 @@ logger = logging.getLogger("Products.Reportek.session")
 
 def _env_bool(name, default):
     return os.environ.get(name, default).lower() in ("1", "true", "yes", "on")
-
-
-def _redis_url_with_password(url, password):
-    """url with password as its password, replacing any it has and keeping
-    its user name; url as is when password is empty (Redis / Valkey without
-    a password)."""
-    if not password:
-        return url
-    parts = urlsplit(url)
-    userinfo, _, hostinfo = parts.netloc.rpartition("@")
-    user = userinfo.split(":", 1)[0]
-    netloc = f"{user}:{quote(password, safe='')}@{hostinfo}"
-    return urlunsplit(parts._replace(netloc=netloc))
-
-
-def _redact_url_password(url):
-    """url with its password, if any, replaced by ***, for logging."""
-    parts = urlsplit(url)
-    userinfo, _, hostinfo = parts.netloc.rpartition("@")
-    if ":" not in userinfo:
-        return url
-    user = userinfo.split(":", 1)[0]
-    return urlunsplit(parts._replace(netloc=f"{user}:***@{hostinfo}"))
 
 
 def beaker_session_filter_factory(app, global_conf, **local_conf):
@@ -60,15 +38,12 @@ def beaker_session_filter_factory(app, global_conf, **local_conf):
 
     # REDIS_PASSWORD, when set, is added to REDIS_URL (Redis / Valkey with
     # requirepass); without it the URL is used as is
-    redis_url = _redis_url_with_password(
-        os.environ.get("REDIS_URL", "redis://redis:6379/0"),
-        os.environ.get("REDIS_PASSWORD", ""),
-    )
+    url = redis_url("redis://redis:6379/0")
     secret = os.environ.get("SESSION_SECRET", "secret_key")
 
     logger.info(
         "Injecting Beaker session backend via Redis: %s",
-        _redact_url_password(redis_url),
+        redacted(url),
     )
 
     timeout = int(os.environ.get("SESSION_MANAGER_TIMEOUT", "30")) * 60
@@ -83,7 +58,7 @@ def beaker_session_filter_factory(app, global_conf, **local_conf):
     # Configure Beaker to use Redis
     session_opts = {
         "session.type": "ext:redis",
-        "session.url": redis_url,
+        "session.url": url,
         "session.secret": secret,
         "session.key": SESSION_KEY,
         "session.auto": True,

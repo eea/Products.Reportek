@@ -43,8 +43,8 @@ regexTarget = "match"
 regexes = ['''new-pw''']
 
 [[allowlists]]
-description = "Test fixtures: the Redis passwords in the session tests"
+description = "Test fixtures: the Redis passwords in the tests"
 condition = "AND"
-paths = ['''(^|/)Products/Reportek/tests/testSession\.py$''']
+paths = ['''(^|/)Products/Reportek/tests/(testSession|testRedisUrl|testReportekCASPlugin|testRegistryCache)\.py$''']
 regexTarget = "match"
 regexes = ['''fixture-''']
