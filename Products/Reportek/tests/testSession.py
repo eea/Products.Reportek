@@ -125,6 +125,73 @@ class TestBeakerSessionFilterFactory(unittest.TestCase):
         self.assertTrue(captured["session.httponly"])
         self.assertEqual(captured["session.samesite"], "Lax")
 
+    def _session_url(self, env):
+        captured = {}
+
+        def fake_middleware(app, opts):
+            captured.update(opts)
+            return app
+
+        base = {"USE_BEAKER_SESSION": "1", "SESSION_SECRET": "test-secret"}
+        base.update(env)
+        environ = patch.dict(os.environ, base, clear=False)
+        middleware = patch(
+            "Products.Reportek.session.SessionMiddleware", fake_middleware
+        )
+        # a mock logger, not assertLogs: the Zope test runner disables logging
+        with environ, middleware, patch("Products.Reportek.session.logger") as logger:
+            if "REDIS_PASSWORD" not in env:
+                os.environ.pop("REDIS_PASSWORD", None)
+            beaker_session_filter_factory(object(), {})
+        log = "\n".join(str(c) for c in logger.mock_calls)
+        return captured["session.url"], log
+
+    def test_redis_without_password(self):
+        url, log = self._session_url({"REDIS_URL": "redis://valkey:6379/0"})
+        self.assertEqual(url, "redis://valkey:6379/0")
+        self.assertIn("redis://valkey:6379/0", log)
+
+    # test passwords start with "fixture-" (allowlisted in .gitleaks.toml)
+    def test_redis_password_is_added_to_the_url(self):
+        url, log = self._session_url(
+            {"REDIS_URL": "redis://valkey:6379/0", "REDIS_PASSWORD": "fixture-p/w@x"}
+        )
+        self.assertEqual(url, "redis://:fixture-p%2Fw%40x@valkey:6379/0")
+        self.assertNotIn("fixture-", log)
+        self.assertIn("redis://:***@valkey:6379/0", log)
+
+    def test_redis_password_replaces_credentials_in_the_url(self):
+        url, log = self._session_url(
+            {
+                "REDIS_URL": "redis://:fixture-old@valkey:6379/0",
+                "REDIS_PASSWORD": "fixture-new",
+            }
+        )
+        self.assertEqual(url, "redis://:fixture-new@valkey:6379/0")
+        self.assertNotIn("fixture-", log)
+
+    def test_redis_password_keeps_the_user_name(self):
+        url, log = self._session_url(
+            {
+                "REDIS_URL": "redis://zope:fixture-old@valkey:6379/0",
+                "REDIS_PASSWORD": "fixture-new",
+            }
+        )
+        self.assertEqual(url, "redis://zope:fixture-new@valkey:6379/0")
+        self.assertIn("redis://zope:***@valkey:6379/0", log)
+
+    def test_user_name_without_password_is_logged_as_is(self):
+        url, log = self._session_url({"REDIS_URL": "redis://zope@valkey:6379/0"})
+        self.assertEqual(url, "redis://zope@valkey:6379/0")
+        self.assertIn("redis://zope@valkey:6379/0", log)
+
+    def test_password_already_in_redis_url_is_not_logged(self):
+        url, log = self._session_url(
+            {"REDIS_URL": "redis://:fixture-inline@valkey:6379/0"}
+        )
+        self.assertEqual(url, "redis://:fixture-inline@valkey:6379/0")
+        self.assertNotIn("fixture-", log)
+
 
 class TestExtractBeakerSession(unittest.TestCase):
     def test_extract_beaker_session(self):

@@ -3,6 +3,10 @@ Changelog
 
 102.1-dev0 - (unreleased)
 ---------------------------
+* feature: the session store (Redis / Valkey) may require a password,
+        given in the optional REDIS_PASSWORD, which is added to REDIS_URL
+        (keeping its user name); without it REDIS_URL is used as is; the
+        REDIS_URL logged at start never shows the password; add tests
 
 102.0 - (2026-12-10)
 --------------------
