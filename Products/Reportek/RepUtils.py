@@ -118,38 +118,6 @@ good_chars = (
 TRANSMAP = str.maketrans(bad_chars, good_chars)
 
 
-def copy_file(infile, outfile):
-    """Read binary data from infile and write it to outfile
-    infile and outfile may be strings, in which case a file with that
-    name is opened, or filehandles, in which case they are accessed
-    directly.
-    """
-    if isinstance(infile, str):
-        instream = open(infile, "rb")
-        close_in = 1
-    else:
-        instream = infile
-        close_in = 0
-
-    if isinstance(outfile, str):
-        outstream = open(outfile, "wb")
-        close_out = 1
-    else:
-        outstream = outfile
-        close_out = 0
-
-    blocksize = 2 << 16
-    block = instream.read(blocksize)
-    outstream.write(block)
-    while len(block) == blocksize:
-        block = instream.read(blocksize)
-        outstream.write(block)
-    if close_in:
-        instream.close()
-    if close_out:
-        outstream.close()
-
-
 @implementer(IUnboundStreamIterator)
 class StreamIterator:
     """The body of a response that is sent while it is read.

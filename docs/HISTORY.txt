@@ -3,6 +3,11 @@ Changelog
 
 102.2-dev0 - (unreleased)
 ---------------------------
+* cleanup: remove Extensions/logupload.py, the External Method module of the
+        AQ1 DEM upload log (a file named by CDR_DEMUPLOADS_LOG, which nothing
+        sets); no External Method in the CDR or BDR databases uses it
+* cleanup: remove RepUtils.copy_file, which nothing calls (and restricted
+        code cannot reach)
 
 102.1 - (2026-12-11)
 --------------------
