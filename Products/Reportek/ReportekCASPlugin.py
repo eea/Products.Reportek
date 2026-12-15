@@ -63,11 +63,27 @@ LOG = logging.getLogger("Products.Reportek.ReportekCASPlugin")
 TICKET_REDIRECT = "_reportek_cas_ticket_redirect"
 CAS_CACHE_PREFIX = os.environ.get("CAS_CACHE_PREFIX", "reportek:cas")
 
-# Ranked EU Login authentication levels.  Only these can be compared against
-# ``minimumAuthenticationLevel``; EU Login also emits unranked values such as
-# ``STRONG`` for eID logins, which must not be treated as a failure unless a
-# minimum above BASIC is actually required.
+# The EU Login authentication levels a minimum (minimumAuthenticationLevel)
+# can be set to, ranked.
 AUTHENTICATION_LEVELS = {"BASIC": 0, "MEDIUM": 1, "HIGH": 2}
+# The levels EU Login reports for a login, ranked against those. STRONG (an
+# eID login) is at least as strong as a password with a second step: it meets
+# MEDIUM; whether it meets HIGH is not documented, so it does not. Any other
+# value is not ranked: it meets no minimum above BASIC.
+REPORTED_LEVELS = dict(AUTHENTICATION_LEVELS, STRONG=AUTHENTICATION_LEVELS["MEDIUM"])
+# what the browser is sent to when EU Login gave a weaker login than the
+# minimum (a page of the plugin)
+LEVEL_REQUIRED_PAGE = "authentication_level_required"
+# the cookies of the login choice of the site (/Login): the login used, the
+# cookie of the site's own login form (cleared), the page to go back to
+SSO_COOKIE = "sso"
+COOKIE_AUTH_COOKIE = "__ginger_snap"
+CAME_FROM_COOKIE = "came_from_cookie"
+EXPIRED = "Thu, 01 Jan 1970 00:00:00 GMT"
+
+
+class AuthenticationLevelTooLow(ValueError):
+    """EU Login validated the ticket, with a weaker login than the minimum."""
 
 
 class _TimeoutSession(requests.Session):
@@ -233,6 +249,10 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         "Pick another value only if user names may safely differ from ids."
     )
     minimumAuthenticationLevel = "BASIC"
+    # send the minimum level to EU Login with the login (it then asks for a
+    # login that strong); off, EU Login offers every way to log in (an eID it
+    # might not offer for MEDIUM) and only Reportek checks the level
+    requestAuthenticationLevel = True
     minimumAuthenticationLevel_values = (
         "BASIC",
         "MEDIUM",
@@ -244,9 +264,9 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         "MEDIUM = stronger/two-step style authentication for significant security requirements; "
         "HIGH = strongest multi-factor assurance for sensitive systems. "
         "BDR default is BASIC, which enforces nothing: levels EU Login "
-        "reports but we cannot rank (e.g. STRONG for eID) are logged and "
-        "accepted. Selecting MEDIUM or HIGH enforces strictly, and a missing "
-        "or unrankable level is then rejected."
+        "reports but we cannot rank are logged and accepted. Selecting MEDIUM "
+        "or HIGH enforces strictly: STRONG (an eID login) meets MEDIUM, not "
+        "HIGH, and a missing or unrankable level is rejected."
     )
     useSession = True
     renew = False
@@ -320,6 +340,13 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             "label": "Minimum authentication level",
             "select_variable": "minimumAuthenticationLevel_values",
             "type": "selection",
+            "mode": "w",
+        },
+        {
+            "id": "requestAuthenticationLevel",
+            "label": "Ask EU Login for the minimum level (off: EU Login offers "
+            "every way to log in, and only Reportek checks the level)",
+            "type": "boolean",
             "mode": "w",
         },
         {
@@ -566,6 +593,12 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
 
         session = self._getRequestSession(request, create=False)
         assertion = self.getAssertion(session)
+        if assertion and not self._loginMeetsMinimum(assertion):
+            # logged in before the minimum was raised: the login ends, and
+            # a page a browser shows is the one that says why
+            session.set(self.CAS_ASSERTION, None)
+            assertion = None
+            self._markSessionLevelRequired(request)
         if not assertion:
             ticket = request.form.get("ticket") or request.get("ticket")
             if not ticket:
@@ -573,6 +606,12 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             service = self.getService(raw=True)
             try:
                 assertion = self.validateServiceTicket(service, ticket)
+            except AuthenticationLevelTooLow as error:
+                # the user did log in, with a weaker login than the site
+                # requires: say so, instead of showing the page anonymous
+                LOG.warning("CAS login refused: %s", error)
+                self._markLevelRequired(request, ticket)
+                return None
             except Exception:
                 LOG.warning("CAS service ticket validation failed", exc_info=True)
                 return None
@@ -649,12 +688,95 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             session.set(self.CAS_ASSERTION, None)
         if not self.casServerUrlPrefix:
             return 0
+        response.redirect(self.getLoginRedirectURL(), lock=1)
+        return 1
+
+    security.declarePrivate("getLoginRedirectURL")
+
+    def getLoginRedirectURL(self, ask_level=False):
+        """The EU Login URL a browser is sent to, to log in and come back to
+        the service: with renew and gateway as set, and, when the minimum
+        authentication level is above BASIC, that level (EU Login then asks
+        for a login that strong, a second factor for MEDIUM), unless
+        requestAuthenticationLevel is off and ``ask_level`` is not given (the
+        login again from the page of a login too weak). The level of the
+        login is checked when it comes back either way."""
         client = self._cas_client(service=self.getService(raw=True))
+        required = self.minimumAuthenticationLevel or "BASIC"
+        ask_level = ask_level or getattr(self, "requestAuthenticationLevel", True)
+        if ask_level and AUTHENTICATION_LEVELS.get(required, 0) > 0:
+            client.extra_login_params = {"authenticationLevel": required}
         url = client.get_login_url()
         if self.gateway and "gateway=" not in url:
             url += ("&" if "?" in url else "?") + "gateway=true"
-        response.redirect(url, lock=1)
-        return 1
+        return url
+
+    security.declarePublic("login")
+
+    def login(self, came_from="/", ask_level=False, REQUEST=None):
+        """Log in with EU Login (/Login/ecas_login), and then go back to
+        ``came_from``, a page of this site (the front page reads it from its
+        cookie). ``ask_level``: ask EU Login for the minimum level even when
+        requestAuthenticationLevel is off (EU Login would otherwise give the
+        same login again)."""
+        from Products.Reportek.RepUtils import safe_redirect_url
+
+        request = REQUEST if REQUEST is not None else self.REQUEST
+        response = request.RESPONSE
+        came_from = safe_redirect_url(came_from or "/", self, default="/")
+        user = getattr(request, "AUTHENTICATED_USER", None)
+        logged_in = user is not None and user.getUserName() != "Anonymous User"
+        if logged_in or not self.casServerUrlPrefix:
+            # back from EU Login to this page (no service URL set), or no EU
+            # Login: nothing to log in to
+            response.redirect(came_from, lock=1)
+            return ""
+        response.setCookie(SSO_COOKIE, "ecas", path="/")
+        response.setCookie(COOKIE_AUTH_COOKIE, "", path="/", expires=EXPIRED)
+        response.setCookie(CAME_FROM_COOKIE, came_from, path="/")
+        ask_level = str(ask_level).strip().lower() in ("1", "true", "on")
+        response.redirect(self.getLoginRedirectURL(ask_level=ask_level), lock=1)
+        return ""
+
+    security.declarePublic("logout")
+
+    def logout(self, REQUEST=None):
+        """Log out of the site and of EU Login (/Login/ecas_logout)."""
+        request = REQUEST if REQUEST is not None else self.REQUEST
+        response = request.RESPONSE
+        session = self._getRequestSession(request, create=False)
+        if session is not None:
+            session.clear()
+            # a new id: the logged-out cookie cannot be used again
+            self._rotateSession(request, session)
+        response.setCookie(SSO_COOKIE, "", path="/", expires=EXPIRED)
+        response.setCookie(COOKIE_AUTH_COOKIE, "", path="/", expires=EXPIRED)
+        response.redirect(self.getLogoutURL(), lock=1)
+        return ""
+
+    _level_required_page = PageTemplateFile("zpt/cas_level_required.zpt", globals())
+
+    security.declarePublic(LEVEL_REQUIRED_PAGE)
+
+    def authentication_level_required(self, came_from=None, REQUEST=None):
+        """The page shown when EU Login gave a weaker login than the site
+        requires, with a link to log in again as required (and then go to
+        ``came_from``, or the page the first login was for; login() keeps it
+        only if it is a page of this site)."""
+        request = REQUEST if REQUEST is not None else self.REQUEST
+        # EU Login asked for the level: otherwise it could give the same
+        # login again, at the same level
+        params = {"ask_level": "1"}
+        if not isinstance(came_from, str):
+            came_from = None
+        came_from = came_from or request.cookies.get(CAME_FROM_COOKIE)
+        if came_from:
+            params["came_from"] = came_from
+        login_url = "%s/login?%s" % (self.absolute_url(), urlencode(params))
+        return self._level_required_page(
+            level=self.minimumAuthenticationLevel or "BASIC",
+            login_url=login_url,
+        )
 
     security.declarePrivate("resetCredentials")
 
@@ -863,10 +985,10 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
 
         if required <= 0:
             # BASIC is the default and means "no additional requirement".
-            # EU Login keeps adding level names (STRONG for eID, ...) that we
-            # cannot rank, and rejecting them here would lock out every user
-            # of that login method.  Record it and let the login through.
-            if actual not in AUTHENTICATION_LEVELS:
+            # EU Login may add level names that we cannot rank, and rejecting
+            # them here would lock out every user of that login method.
+            # Record it and let the login through.
+            if actual not in REPORTED_LEVELS:
                 LOG.info(
                     "CAS authenticationLevel %r is not ranked; not enforced "
                     "because minimumAuthenticationLevel is %s",
@@ -875,13 +997,13 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
                 )
             return
 
-        if actual not in AUTHENTICATION_LEVELS:
-            raise ValueError(
+        if actual not in REPORTED_LEVELS:
+            raise AuthenticationLevelTooLow(
                 "CAS authentication level missing or unsupported: %r "
                 "(minimum required: %s)" % (actual, required_name)
             )
-        if AUTHENTICATION_LEVELS[actual] < required:
-            raise ValueError(
+        if REPORTED_LEVELS[actual] < required:
+            raise AuthenticationLevelTooLow(
                 "CAS authentication level %s is below required %s"
                 % (actual, required_name)
             )
@@ -958,6 +1080,65 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         request.set(
             TICKET_REDIRECT, _strip_ticket("%s?%s" % (url, query) if query else url)
         )
+
+    def _loginMeetsMinimum(self, assertion):
+        """Whether the login a session keeps is as strong as the minimum
+        authentication level now (it may have been raised since)."""
+        required = self.minimumAuthenticationLevel or "BASIC"
+        if AUTHENTICATION_LEVELS.get(required, 0) <= 0:
+            return True
+        principal = assertion.getPrincipal()
+        try:
+            self._validateAuthenticationLevel(getattr(principal, "meta", None) or {})
+        except AuthenticationLevelTooLow as error:
+            LOG.info("CAS session login ended: %s", error)
+            return False
+        return True
+
+    def _markLevelRequired(self, request, ticket):
+        """After a login weaker than the minimum, in a page a browser shows:
+        send the browser to the page that says so (and not, with the ticket,
+        to the page anonymous)."""
+        if not str(ticket or "").startswith("ST-"):
+            return
+        if self._isPageShown(request):
+            request.set(
+                TICKET_REDIRECT, "%s/%s" % (self.absolute_url(), LEVEL_REQUIRED_PAGE)
+            )
+
+    def _markSessionLevelRequired(self, request):
+        """After the login of a session ended, weaker than the minimum, in a
+        page a browser shows: send the browser to the page that says so, to
+        log in again and come back to this page. Not for the pages that log
+        in or out (logging out goes on) or the page itself."""
+        if not self._isPageShown(request):
+            return
+        url = request.get("ACTUAL_URL") or request.get("URL") or ""
+        name = url.rstrip("/").rsplit("/", 1)[-1].lower()
+        if "login" in name or "logout" in name or name == LEVEL_REQUIRED_PAGE:
+            return
+        query = request.get("QUERY_STRING", "")
+        came_from = urlparse(_strip_ticket("%s?%s" % (url, query) if query else url))
+        came_from = urlunparse(("", "", came_from.path or "/", "", came_from.query, ""))
+        # a path of this site only (not //host, which browsers read as one)
+        from Products.Reportek.RepUtils import safe_redirect_url
+
+        came_from = safe_redirect_url(came_from, self, default="/")
+        request.set(
+            TICKET_REDIRECT,
+            "%s/%s?%s"
+            % (
+                self.absolute_url(),
+                LEVEL_REQUIRED_PAGE,
+                urlencode({"came_from": came_from}),
+            ),
+        )
+
+    @staticmethod
+    def _isPageShown(request):
+        """A page a browser navigates to (GET or HEAD), not a fetch."""
+        method = (request.get("REQUEST_METHOD") or "GET").upper()
+        return method in ("GET", "HEAD") and _is_page_navigation(request)
 
     def getProxyCallbackUrl(self):
         return (

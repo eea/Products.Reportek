@@ -1,0 +1,23 @@
+<metal:block use-macro="container/standard_template.pt/macros/page">
+  <metal:block fill-slot="content">
+    <h1 i18n:translate="">Two-step verification required</h1>
+    <div class="important-msg">
+      <p i18n:translate="">
+        The way you logged in to EU Login is not strong enough for this site.
+        It requires two-step verification (EU Login level
+        <span i18n:name="level" tal:replace="options/level" />): your password
+        and a second step, such as the EU Login mobile app or a security key.
+      </p>
+      <p tal:condition="python:options['level'] == 'MEDIUM'"
+         i18n:translate="">You can also log in with your national eID.</p>
+    </div>
+    <p>
+      <a tal:attributes="href options/login_url"
+         i18n:translate="">Log in again with two-step verification</a>
+    </p>
+    <p i18n:translate="">
+      If you have not set up two-step verification yet, you can add it in your
+      EU Login account settings first.
+    </p>
+  </metal:block>
+</metal:block>
