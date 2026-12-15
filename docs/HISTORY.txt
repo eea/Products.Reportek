@@ -1,8 +1,8 @@
 Changelog
 =========
 
-102.2-dev0 - (unreleased)
----------------------------
+102.2 - (2026-12-15)
+--------------------
 * feature: BDR, EU Login is asked for the minimum authentication level of
         the eCas plugin (two-step verification for MEDIUM); an eID login
         (STRONG) meets MEDIUM; a login weaker than the minimum gets a page
