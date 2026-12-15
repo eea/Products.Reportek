@@ -224,10 +224,19 @@ class TestReportekCASPlugin(unittest.TestCase):
             self.plugin._validateAuthenticationLevel({"authenticationLevel": "MEDIUM"})
 
     def test_default_level_accepts_unrankable_and_missing_levels(self):
-        # EU Login emits levels we cannot rank (STRONG for eID logins) and the
-        # default BASIC means "no requirement": neither may fail the login.
+        # the default BASIC means "no requirement": a level we cannot rank,
+        # or none, does not fail the login
         self.plugin._validateAuthenticationLevel({"authenticationLevel": "STRONG"})
+        self.plugin._validateAuthenticationLevel({"authenticationLevel": "NEW"})
         self.plugin._validateAuthenticationLevel({})
+
+    def test_an_eid_login_meets_medium(self):
+        # STRONG, an eID login, is at least a password with a second step
+        self.plugin.minimumAuthenticationLevel = "MEDIUM"
+        self.plugin._validateAuthenticationLevel({"authenticationLevel": "STRONG"})
+        self.plugin._validateAuthenticationLevel({"authenticationLevel": "HIGH"})
+        with self.assertRaises(ValueError):
+            self.plugin._validateAuthenticationLevel({"authenticationLevel": "NEW"})
 
     def test_enforced_level_rejects_missing_level(self):
         self.plugin.minimumAuthenticationLevel = "MEDIUM"
