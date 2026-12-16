@@ -83,8 +83,17 @@
     } catch (error) {
       // run as it is
     }
-    // in the global scope, as a javascript: link (an indirect eval)
-    var globalEval = eval;
-    globalEval(code);
+    // in the global scope, as a javascript: link: an inline script, not
+    // eval, so that the site's Content-Security-Policy needs no
+    // 'unsafe-eval' ('unsafe-inline' is enough, as for the page's own
+    // scripts). A nonce or a hash in its script-src would block it (browsers
+    // then ignore 'unsafe-inline').
+    var script = document.createElement("script");
+    script.text = code;
+    (document.head || document.documentElement).appendChild(script);
+    // the code may have removed it (emptied the head, replaced the page)
+    if (script.parentNode) {
+      script.parentNode.removeChild(script);
+    }
   });
 })();

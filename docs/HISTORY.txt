@@ -1,6 +1,10 @@
 Changelog
 =========
 
+102.3 - (2026-12-16)
+--------------------
+* security: Updated framed_page.js to use inline script, not eval
+
 102.2 - (2026-12-15)
 --------------------
 * feature: BDR, EU Login is asked for the minimum authentication level of
