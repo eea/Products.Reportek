@@ -1,6 +1,9 @@
 Changelog
 =========
 
+102.5-dev0 - (unreleased)
+---------------------------
+
 102.4 - (20260-12-18)
 --------------------------
 * security: over XML-RPC only getXMLFiles is published (WebQ lists the XML
