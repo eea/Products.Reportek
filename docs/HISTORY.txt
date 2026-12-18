@@ -2,7 +2,7 @@ Changelog
 =========
 
 102.4 - (20260-12-18)
----------------------
+--------------------------
 * security: over XML-RPC only getXMLFiles is published (WebQ lists the XML
         files of an envelope with it before it opens a web form); every
         other XML-RPC call is refused (403) and logged; add tests
