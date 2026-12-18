@@ -189,6 +189,16 @@
     />
 
     <subscriber
+        for="ZPublisher.interfaces.IPubAfterTraversal"
+        handler=".xmlrpc_guard.refuse_unlisted_xmlrpc"
+    />
+
+    <subscriber
+        for="ZPublisher.interfaces.IPubAfterTraversal"
+        handler=".webdav_guard.refuse_webdav"
+    />
+
+    <subscriber
         for="zope.lifecycleevent.interfaces.IObjectMovedEvent"
         handler="Products.Reportek.OpenFlowEngine.handle_application_move_events"
     />

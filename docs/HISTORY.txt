@@ -1,6 +1,16 @@
 Changelog
 =========
 
+102.4 - (20260-12-18)
+--------------------------
+* security: over XML-RPC only getXMLFiles is published (WebQ lists the XML
+        files of an envelope with it before it opens a web form); every
+        other XML-RPC call is refused (403) and logged; add tests
+* security: no WebDAV; a request method other than GET, HEAD, POST or
+        OPTIONS is refused (405), and so is a WebDAV method of an object
+        published by its name, e.g. a GET of <file>/DELETE (403); Zope has
+        no setting to turn WebDAV off; add tests
+
 102.3 - (2026-12-16)
 --------------------
 * security: Updated framed_page.js to use inline script, not eval
