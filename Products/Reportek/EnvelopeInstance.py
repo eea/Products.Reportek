@@ -91,6 +91,10 @@ except ImportError:
     from .expression import Expression
 logger = logging.getLogger("Reportek")
 
+# request.other key: the published call that _requested_directly already
+# answered for, so that an inner call of the same method is not taken for it
+_DIRECT_CALL_KEY = "_reportek_direct_call"
+
 
 class EnvelopeInstance(CatalogAware, Folder, object):
     """The Envelope class subclasses from EnvelopeInstance which implements
@@ -556,15 +560,31 @@ class EnvelopeInstance(CatalogAware, Folder, object):
     def _requested_directly(self, REQUEST, name):
         """Whether the method ``name`` of this envelope is what the request
         published, as when a user follows a link, posts a form or calls the
-        API; not when code (an application, a remote service) calls it."""
+        API; not when code (an application, a remote service) calls it.
+
+        Only the publisher's own call counts, and it is the first to ask:
+        the methods ask before doing anything. When that call goes on to call
+        the same method of this envelope again, for the next step (completing
+        a step runs a dummy or an automatic step, which is completed in
+        turn), the inner call is the engine acting, not the user. So a method
+        asks once, at its start, and keeps the answer: asking again in the
+        same call answers False."""
         if REQUEST is None:
             REQUEST = getattr(self, "REQUEST", None)
         if REQUEST is None or not hasattr(REQUEST, "get"):
             return False
         published = REQUEST.get("PUBLISHED")
-        return getattr(published, "__name__", None) == name and aq_base(
+        if getattr(published, "__name__", None) != name or aq_base(
             getattr(published, "__self__", None)
-        ) is aq_base(self)
+        ) is not aq_base(self):
+            return False
+        other = getattr(REQUEST, "other", None)
+        if other is None:
+            return True
+        if other.get(_DIRECT_CALL_KEY) is published:
+            return False
+        other[_DIRECT_CALL_KEY] = published
+        return True
 
     def _in_published_request(self):
         """Whether the code runs for a request that the publisher serves (a
@@ -964,7 +984,8 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             self._check_workitem_roles(
                 workitem,
                 "complete",
-                actor_given=bool(actor or REQUEST.form.get("actor")),
+                # the publisher passes an actor of the form as the argument
+                actor_given=bool(actor),
                 assignee_only=True,
             )
             l_actor = self._current_user_name()

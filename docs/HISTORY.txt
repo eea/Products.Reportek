@@ -3,8 +3,11 @@ Changelog
 
 102.5-dev0 - (unreleased)
 ---------------------------
+* bug fix: completing a step that moves the envelope on to a dummy or an
+        automatic step failed (AttributeError); the engine, not the user,
+        runs the next step again; add tests
 
-102.4 - (20260-12-18)
+102.4 - (2026-12-18)
 --------------------------
 * security: over XML-RPC only getXMLFiles is published (WebQ lists the XML
         files of an envelope with it before it opens a web form); every
