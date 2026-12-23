@@ -3,6 +3,9 @@ Changelog
 
 102.6-dev0 - (unreleased)
 ---------------------------
+
+102.6-dev0 - (unreleased)
+---------------------------
 * security: conversion output is sent with the headers of the stored
         files; removed unused code (doc_conversion.js, TmpFile,
         find_non_ascii.py); add tests
