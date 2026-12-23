@@ -44,8 +44,7 @@ class BaseRemoteApplication(SimpleItem):
     def _jobs_list(files):
         """The HTML list items of a {file name: "#job, #script"} dict."""
         return "".join(
-            f"<li>{jobs} for file {filename}</li>"
-            for filename, jobs in files.items()
+            f"<li>{jobs} for file {filename}</li>" for filename, jobs in files.items()
         )
 
     @staticmethod
