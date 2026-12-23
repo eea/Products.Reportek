@@ -1,7 +1,7 @@
 Changelog
 =========
 
-102.5-dev0 - (unreleased)
+102.5 - (2026-12-23)
 ---------------------------
 * bug fix: completing a step that moves the envelope on to a dummy or an
         automatic step failed (AttributeError); the engine, not the user,
