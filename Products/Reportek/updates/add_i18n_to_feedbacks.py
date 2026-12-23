@@ -56,7 +56,7 @@ def do_update(o, app, bySrc, safeMatchOnly=True):
     except (UnicodeDecodeError, UnicodeEncodeError):
         pass
     # some messages are not prettyfied
-    feedbacktext = bs(feedbacktext.encode("utf-8")).prettify()
+    feedbacktext = bs(feedbacktext.encode("utf-8"), "lxml").prettify()
     try:
         feedbacktext = feedbacktext.decode("utf-8")
     except (UnicodeDecodeError, UnicodeEncodeError):
@@ -154,7 +154,7 @@ def do_update(o, app, bySrc, safeMatchOnly=True):
                 feedbacktext = varPat.sub(replStr, feedbacktext)
 
     # add line endings back
-    return bs(feedbacktext.encode("utf-8")).prettify()
+    return bs(feedbacktext.encode("utf-8"), "lxml").prettify()
 
 
 def update(app):

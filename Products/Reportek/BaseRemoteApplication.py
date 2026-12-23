@@ -24,7 +24,7 @@ class BaseRemoteApplication(SimpleItem):
     def _add_local_qa_results(local_qa, files_success, files_failed):
         """Adds the local scripts, as "#script", to the succeeded and failed
         {file name: "#job, #script"} dicts."""
-        for filename, scripts in list(local_qa.items()):
+        for filename, scripts in local_qa.items():
             success = ", ".join(
                 "#" + script for script, status in scripts.items() if status == "done"
             )

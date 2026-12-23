@@ -346,7 +346,7 @@ class EnvelopeRemoteServicesManager:
                     "<h2>QA results for file %s</h2><hr />" % html.escape(l_file_id)
                 )
                 for l_script in l_scripts:
-                    l_f, l_d = qa.run_qa_script(self, l_file, l_script)
+                    _, l_d = qa.run_qa_script(self, l_file, l_script)
                     l_res.append(l_d[1].data)
 
             REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)

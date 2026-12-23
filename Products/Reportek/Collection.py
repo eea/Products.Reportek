@@ -433,7 +433,7 @@ class Collection(CatalogAware, Folder, Toolz, DFlowCatalogAware, BaseCollection)
                         }
         # retrieve the local accounts
         folders = catalog.searchResults(
-            **dict(meta_type=[METATYPE_COLLECTION], path=self.absolute_url(1))
+            meta_type=[METATYPE_COLLECTION], path=self.absolute_url(1)
         )
         for folder in folders:
             context = catalog.getobject(folder.data_record_id_)
@@ -1547,7 +1547,7 @@ class Collection(CatalogAware, Folder, Toolz, DFlowCatalogAware, BaseCollection)
             page = 1
         try:
             return paginator.page(page)
-        except (EmptyPage, InvalidPage):
+        except InvalidPage:  # EmptyPage too
             return paginator.page(paginator.num_pages)
 
     @zpublish(False)

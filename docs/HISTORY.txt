@@ -26,6 +26,8 @@ Changelog
         the test runs); more tests (RabbitMQ client, cache headers,
         workflow graph, QA applications, EU Login plugin, zodbupdate
         rules, collection sorting)
+* sonarqube fixes (literals, unused variables, needless list() calls);
+        the Eionet site styles (www/static/eionet) are not analysed
 
 102.5 - (2026-12-23)
 ---------------------------

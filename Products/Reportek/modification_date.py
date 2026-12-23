@@ -22,18 +22,16 @@ MODIFICATION_INDEX = "bobobase_modification_time"
 TRANSACTION_QUEUE_KEY = "reportek_modification_date_queue"
 TRANSACTION_HOOK_KEY = "reportek_modification_date_hook_registered"
 
-TARGET_META_TYPES = set(
-    [
-        "Report Collection",
-        "Report Envelope",
-        "Repository Referral",
-        "Report Document",
-        "Report Feedback",
-        "Workitem",
-    ]
-)
+TARGET_META_TYPES = {
+    "Report Collection",
+    "Report Envelope",
+    "Repository Referral",
+    "Report Document",
+    "Report Feedback",
+    "Workitem",
+}
 
-CASCADE_META_TYPES = set(["Report Collection", "Report Envelope"])
+CASCADE_META_TYPES = {"Report Collection", "Report Envelope"}
 
 
 def get_reportek_modification_date(obj):

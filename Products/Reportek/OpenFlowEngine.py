@@ -1145,7 +1145,7 @@ def handle_application_move_events(obj):
         if proc_new:
             valid_new_ids = proc_new.listActivities()
 
-    if obj.oldName and obj.newName and not obj.oldParent == obj.newParent and match_old:
+    if obj.oldName and obj.newName and obj.oldParent != obj.newParent and match_old:
         messages.append("Application %s moved!" % (obj.oldName))
     if obj.oldName and not obj.newName:
         messages.append("Application %s deleted!" % (obj.oldName))

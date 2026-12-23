@@ -156,7 +156,7 @@ class FileContainer(Persistent):
                     file_handle = GzipFile(fileobj=file_handle, mode="rb")
                     zip_close = file_handle.close
                 elif self.compressed_safe:
-                    logger.debug("Serving %s compressed as client asked for AE gzip")
+                    logger.debug("Serving compressed as client asked for AE gzip")
             elif mode[0] == "w":
                 # GzipFile will not call fileobj.close() on its own
                 # because the user that called open should also handle close...

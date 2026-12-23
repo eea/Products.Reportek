@@ -327,7 +327,8 @@ class RemoteRestQaApplication(BaseRemoteApplication):
             wk_status["localQA"] = {}
         localQA = wk_status["localQA"]
         changed = False
-        for scripts in list(localQA.values()):
+        for scripts in localQA.values():
+            # a copy: the loop deletes from it
             for script_id, status in list(scripts.items()):
                 if status != "done":
                     del scripts[script_id]

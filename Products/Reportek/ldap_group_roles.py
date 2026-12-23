@@ -19,7 +19,7 @@ import os
 
 
 PLUGIN_ID = "ldap_group_roles"
-IGNORED_DEFAULT_ROLES = set(["Anonymous", "Authenticated"])
+IGNORED_DEFAULT_ROLES = {"Anonymous", "Authenticated"}
 
 
 def manage_addLDAPGroupRolesPlugin(

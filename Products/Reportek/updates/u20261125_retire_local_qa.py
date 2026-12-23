@@ -103,7 +103,7 @@ def remove_legacy_converters(app):
             "Removing legacy Converter %s (convert_url sha256 %s)"
             % (conv_id, _fingerprint(getattr(aq_base(ob), "convert_url", "")))
         )
-    for conv_id in list(legacy):
+    for conv_id in legacy:
         converters._delObject(conv_id)
     log_msg("Removed %d legacy Converter object(s)" % len(legacy))
 

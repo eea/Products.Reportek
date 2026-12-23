@@ -19,6 +19,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
+from typing import Optional
 from urllib.parse import urlencode, urljoin, urlparse, urlunparse, parse_qsl
 
 import requests
@@ -109,9 +110,9 @@ class ReportekCASPrincipal:
     """Authenticated CAS principal compatible with old anz.casclient."""
 
     id: str
-    ecas_id: str = None
-    meta: dict = None
-    pgt: str = None
+    ecas_id: Optional[str] = None
+    meta: Optional[dict] = None
+    pgt: Optional[str] = None
     plugin: object = None
 
     def getId(self):
@@ -1065,7 +1066,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             url = request.get("ACTUAL_URL", request.get("URL", ""))
             query = request.get("QUERY_STRING", "")
             service = _without_ticket(url, query)
-        return service if raw else service
+        return service
 
     def _markTicketRedirect(self, request, ticket):
         """After a login with a service ticket in the URL of a page a browser
@@ -1202,7 +1203,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
 
     def invalidateOlderMapping(self, c_ecas_id, username):
         res = []
-        for ecas_id, user in list(self._ecas_id.items()):
+        for ecas_id, user in self._ecas_id.items():
             if ecas_id == c_ecas_id:
                 continue
             if is_email(username):

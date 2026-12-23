@@ -1252,7 +1252,7 @@ class Envelope(
         if isinstance(ids, str):
             ids = self._ids_from_text(ids)
         files = []
-        for oid in list(ids):
+        for oid in ids:
             ob = self._getOb(oid, None) if isinstance(oid, str) and oid else None
             if ob is None:
                 raise BadRequest("Not in this envelope: %r" % (oid,))
