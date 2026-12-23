@@ -271,14 +271,14 @@ class BaseRegistryAPI(SimpleItem):
             timeout = self.TIMEOUT
         if isinstance(timeout, (int, float)):
             timeout = (self.CONNECT_TIMEOUT, timeout)
-        return dict(
-            data=data,
-            files=files,
-            cookies=cookies,
-            headers=headers,
-            params=params,
-            timeout=timeout,
-        )
+        return {
+            "data": data,
+            "files": files,
+            "cookies": cookies,
+            "headers": headers,
+            "params": params,
+            "timeout": timeout,
+        }
 
     def _answer(self, response, url, raw=None):
         """What do_api_request gives for the response of a request."""

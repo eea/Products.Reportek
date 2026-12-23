@@ -65,8 +65,9 @@ class ScanTest(unittest.TestCase):
         self.answer(INFECTED)
         for mode in ("open", "closed"):
             self.mode(mode)
+            data = upload()
             with self.assertRaisesRegex(UploadValidationException, "Eicar"):
-                self.av.scan(upload())
+                self.av.scan(data)
 
     def test_unreachable_scanner(self):
         self.answer(clamd.ConnectionError("refused"))
@@ -75,22 +76,25 @@ class ScanTest(unittest.TestCase):
         self.assertIn("accepted", self.logged())
         self.assertEqual(self.av.clamd.instream.call_count, 3)
         self.mode("closed")
+        data = upload()
         with self.assertRaisesRegex(UploadValidationException, "not available"):
-            self.av.scan(upload())
+            self.av.scan(data)
 
     def test_a_scan_error_is_not_a_clean_file(self):
         self.answer(SCAN_ERROR)
         self.av.scan(upload())
         self.assertIn("allocate memory", self.logged())
         self.mode("closed")
+        data = upload()
         with self.assertRaises(UploadValidationException):
-            self.av.scan(upload())
+            self.av.scan(data)
 
     def test_no_answer_is_not_a_clean_file(self):
         self.answer(None)
         self.mode("closed")
+        data = upload()
         with self.assertRaises(UploadValidationException):
-            self.av.scan(upload())
+            self.av.scan(data)
 
     def test_too_big_for_the_scanner(self):
         self.answer(CLEAN)
@@ -98,8 +102,9 @@ class ScanTest(unittest.TestCase):
         self.av.clamd.instream.assert_not_called()
         self.assertIn('"big.bin" was not scanned', self.logged())
         self.mode("closed")
+        data = upload(b"x" * 1001)
         with self.assertRaisesRegex(UploadValidationException, "too big"):
-            self.av.scan(upload(b"x" * 1001))
+            self.av.scan(data)
 
     def test_the_size_given_counts(self):
         # as for a file stored compressed, which cannot tell its size
@@ -112,8 +117,9 @@ class ScanTest(unittest.TestCase):
     def test_without_a_limit_everything_is_scanned(self):
         self.av.clam_max_file_size = None
         self.answer(INFECTED)
+        data = upload(b"x" * 10**6)
         with self.assertRaises(UploadValidationException):
-            self.av.scan(upload(b"x" * 10**6))
+            self.av.scan(data)
 
     def test_without_a_scanner_nothing_is_scanned(self):
         av = AVService(clam_max_file_size=1000)
@@ -125,18 +131,21 @@ class ScanTest(unittest.TestCase):
         self.answer(clamd.ConnectionError("refused"))
         with patch.dict(os.environ, clear=False):
             os.environ.pop("CLAMAV_FAIL_MODE", None)
+            data = upload()
             with self.assertRaises(UploadValidationException):
-                self.av.scan(upload())
+                self.av.scan(data)
+            data = upload(b"x" * 1001)
             with self.assertRaises(UploadValidationException):
-                self.av.scan(upload(b"x" * 1001))
+                self.av.scan(data)
         self.assertIn("refused", self.logged())
 
     def test_an_unknown_mode_is_closed(self):
         self.answer(clamd.ConnectionError("refused"))
         for mode in ("whatever", "", "opened", "false"):
             self.mode(mode)
+            data = upload()
             with self.assertRaises(UploadValidationException, msg=mode):
-                self.av.scan(upload())
+                self.av.scan(data)
 
     def test_only_open_accepts_a_file_not_scanned(self):
         self.answer(clamd.ConnectionError("refused"))
@@ -184,15 +193,17 @@ class RestScanTest(ScanTest):
         self.av.scan(upload())
         self.assertIn("HTTP 500", self.logged())
         self.mode("closed")
+        data = upload()
         with self.assertRaises(UploadValidationException):
-            self.av.scan(upload())
+            self.av.scan(data)
 
     def test_a_virus_is_refused_in_both_modes(self):
         self.answer(INFECTED)
         for mode in ("open", "closed"):
             self.mode(mode)
+            data = upload()
             with self.assertRaisesRegex(UploadValidationException, "REST"):
-                self.av.scan(upload())
+                self.av.scan(data)
 
     def test_too_big_for_the_scanner(self):
         self.answer(CLEAN)

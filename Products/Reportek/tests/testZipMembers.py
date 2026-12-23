@@ -921,7 +921,7 @@ class SelectionTest(SelectionBase):
         self.assertEqual(members, {"ok.txt": True, "bz.txt": False, "big.txt": True})
         with patch.object(Document, "ZIP_MEMBER_MAX_SIZE", 5):
             members = {m["name"]: m["selectable"] for m in doc.get_zip_members()}
-        self.assertEqual(members["big.txt"], False)
+        self.assertIs(members["big.txt"], False)
 
 
 class SelectionRefusedTest(SelectionBase):
@@ -1190,8 +1190,9 @@ class HardeningTest(SelectionBase):
 
     def test_more_files_than_the_limit_are_refused_without_a_patch_too(self):
         names = ["f%03d.txt" % i for i in range(Document.ZIP_SELECTION_MAX_FILES + 1)]
+        archive = self.archive()
         with self.assertRaises(BadRequest):
-            self.select(self.archive(), names)
+            self.select(archive, names)
         self.assertEqual(self.opened, [])
 
     def test_the_page_can_ask_for_the_limit(self):
@@ -1212,8 +1213,10 @@ class HardeningTest(SelectionBase):
                 super().close()
 
         with patch.object(Document.tempfile, "SpooledTemporaryFile", Spy):
+            request = post_request()
             with self.assertRaises(RuntimeError):
-                doc.zip_selection(post_request(), response, names=["a.xml", "d.txt"])
+                doc.zip_selection(request, response, names=["a.xml", "d.txt"])
+            request = post_request()
             with self.assertRaises(RuntimeError):
-                doc.zip_member("a.xml", post_request(), response)
+                doc.zip_member("a.xml", request, response)
         self.assertEqual(closed, [1, 1])

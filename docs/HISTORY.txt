@@ -28,6 +28,8 @@ Changelog
         rules, collection sorting)
 * sonarqube fixes (literals, unused variables, needless list() calls);
         the Eionet site styles (www/static/eionet) are not analysed
+* sonarqube fixes in the tests (one call per assertRaises block, specific
+        exceptions and assertions)
 
 102.5 - (2026-12-23)
 ---------------------------

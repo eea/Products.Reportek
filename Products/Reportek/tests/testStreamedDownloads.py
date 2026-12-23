@@ -206,9 +206,11 @@ class ResponseWithFileTest(BaseUnitTest):
         file = SpyFile(DATA)
         response = Mock()
         response.setHeader.side_effect = ValueError("bad header")
+        request = request_with()
+        size = len(DATA)
         with self.assertRaises(ValueError):
             RepUtils.http_response_with_file(
-                request_with(), response, file, "text/plain", len(DATA), MTIME
+                request, response, file, "text/plain", size, MTIME
             )
         self.assertTrue(file.closed)
 

@@ -259,8 +259,9 @@ class RetiredClassesTest(BaseUnitTest):
         from Products.Reportek.Converter import Converter
 
         conv = Converter("c", "", "cat %s", [], "text/plain", "", [], "")
+        document = Mock()
         with self.assertRaises(NotImplementedError):
-            conv.convert(Mock(), "c")
+            conv.convert(document, "c")
 
 
 class AutomaticQAWithoutLocalScriptsTest(BaseUnitTest):

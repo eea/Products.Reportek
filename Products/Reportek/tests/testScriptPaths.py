@@ -108,9 +108,11 @@ class EcasExportPathTest(ScratchDirectory):
         )
         with patch.object(import_ecas_plugin, "REPORTEK_DEPLOYMENT", DEPLOYMENT_BDR):
             for plugin_id in ("../x", "a b", "9a", "a/b", "x;y"):
+                app = Mock()
+                export_path = str(path)
                 with self.assertRaises(ValueError, msg=plugin_id):
                     import_ecas_plugin.update(
-                        Mock(), export_path=str(path), plugin_id=plugin_id
+                        app, export_path=export_path, plugin_id=plugin_id
                     )
 
     def test_the_ids_of_the_plugins_that_are_valid(self):
@@ -153,8 +155,9 @@ class PageBasedPoPathTest(ScratchDirectory):
         )
         with self.assertRaises(ValueError):
             self.script.checked_dir(str(self.allowed / "no"))
+        path = str(self.write(self.allowed, "a.po"))
         with self.assertRaises(ValueError):
-            self.script.checked_dir(str(self.write(self.allowed, "a.po")))
+            self.script.checked_dir(path)
 
     def test_the_path_is_the_real_one(self):
         (self.allowed / "sub").mkdir()

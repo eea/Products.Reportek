@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from ZODB.POSException import ConflictError
+from zExceptions import NotFound
 
 import requests
 from plone.memoize import ram
@@ -193,7 +194,7 @@ class FGASRegistryTest(CacheTest):
 
     def test_the_lookup_that_raises_cannot_be_published_from_the_web(self):
         for name in ("_fetchCollectionPaths", "fetchCollectionPaths"):
-            with self.assertRaises(Exception):
+            with self.assertRaises(NotFound):
                 self.api.restrictedTraverse(name)
 
     @patch(REGISTRY_GET)
@@ -238,7 +239,8 @@ class MiddlewareTest(CacheTest):
     @patch(REGISTRY_GET)
     def test_the_paths_are_kept(self, get):
         get.return_value = answer(200, self.companies)
-        self.assertEqual(self.paths()["paths"], self.paths()["paths"])
+        first = self.paths()["paths"]
+        self.assertEqual(self.paths()["paths"], first)
         self.assertTrue(self.paths()["paths"])
         self.assertEqual(get.call_count, 1)
 
