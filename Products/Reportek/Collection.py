@@ -827,7 +827,7 @@ class Collection(CatalogAware, Folder, Toolz, DFlowCatalogAware, BaseCollection)
 
         if isinstance(p_parameter, dict):
             # if p_parameter is a dictionary pass through every element
-            changes = [(i, p_parameter[i]) for i in list(p_parameter.keys())]
+            changes = p_parameter.items()
         else:
             changes = [(p_parameter, p_value)]
         for key, value in changes:

@@ -271,9 +271,9 @@ class DFMTestCase(BaseUnitTest):
         self.mappings.get_dataflow_mapping_records = Mock(return_value=brains)
 
         every = self.mappings.getSchemaObjectsForDataflows(obligation, False)
-        self.assertEqual([s["url"] for s in every], [schema1, schema2, schema3])
+        self.assertEqual([schema1, schema2, schema3], [s["url"] for s in every])
         with_webforms = self.mappings.getSchemaObjectsForDataflows(obligation, True)
-        self.assertEqual([s["url"] for s in with_webforms], [schema2, schema3])
+        self.assertEqual([schema2, schema3], [s["url"] for s in with_webforms])
         self.mappings.get_dataflow_mapping_records.assert_called_with(
             obligation, True, True
         )

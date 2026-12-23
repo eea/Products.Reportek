@@ -91,15 +91,18 @@ def invoke_conversion_service(server_name, method_name, url):
     return method(url)
 
 
+# the names of the UNS subscription filters (RDF names, not addresses)
+UNS_LOCALITY = "http://rod.eionet.europa.eu/schema.rdf#locality"  # NOSONAR
+UNS_OBLIGATION = "http://rod.eionet.europa.eu/schema.rdf#obligation"  # NOSONAR
+UNS_EVENT_TYPE = "http://rod.eionet.europa.eu/schema.rdf#event_type"  # NOSONAR
+
+
 def _uns_filter(country_name, obligation, event_type=""):
     """The UNS subscription filter for the country and obligation, and the
     event type when one is given."""
-    uns_filter = {
-        "http://rod.eionet.europa.eu/schema.rdf#locality": country_name,
-        "http://rod.eionet.europa.eu/schema.rdf#obligation": obligation,
-    }
+    uns_filter = {UNS_LOCALITY: country_name, UNS_OBLIGATION: obligation}
     if event_type:
-        uns_filter["http://rod.eionet.europa.eu/schema.rdf#event_type"] = event_type
+        uns_filter[UNS_EVENT_TYPE] = event_type
     return uns_filter
 
 
