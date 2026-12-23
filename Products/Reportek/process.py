@@ -409,7 +409,7 @@ class process(CatalogAware, Folder):
             out = resp.content
         else:
             www = Path(__file__).parent / "www"
-            out = (www / "graphviz-error.png").read_bytes()
+            out = (www / "images" / "graphviz-error.png").read_bytes()
         RESPONSE.setHeader("Content-Type", "image/png")
         return out
 
@@ -439,7 +439,7 @@ class process(CatalogAware, Folder):
 
         elif output == "png":
             www = Path(__file__).parent / "www"
-            out = (www / "graphviz-error.png").read_bytes()
+            out = (www / "images" / "graphviz-error.png").read_bytes()
 
         RESPONSE.setHeader("Content-Type", "image/png")
         if output == "svg":
@@ -475,7 +475,8 @@ def process_to_dot(process):
     for t in process.objectValues(METATYPE_TRANSITION):
         short_tr_from = namify(t.From)
         short_tr_to = namify(t.To)
-        condition = t.condition.strip()
+        # addTransition without a condition stores None
+        condition = (t.condition or "").strip()
         cond_desc = condition
         tooltip = "{0} -> {1}".format(t.From, t.To)
         if condition.startswith(cond_prefix):

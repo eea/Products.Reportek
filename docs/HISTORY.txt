@@ -17,6 +17,15 @@ Changelog
         repeated strings are constants
 * fix_broken_python_scripts: DRY_RUN=1 in the environment for a dry run
         (was an edit of the script)
+* bug fix: the workflow graph failed for a transition added without a
+        condition, and showed an error instead of its error image when the
+        converter failed (the image had moved to www/images)
+* removed unused code: xpdl2openflow.py, openflow2xpdl.py, xpdlparser.py,
+        xpdldefinitions.py (no caller since 2014)
+* tests: the EU Login tests run in Jenkins (python-cas is installed for
+        the test runs); more tests (RabbitMQ client, cache headers,
+        workflow graph, QA applications, EU Login plugin, zodbupdate
+        rules, collection sorting)
 
 102.5 - (2026-12-23)
 ---------------------------

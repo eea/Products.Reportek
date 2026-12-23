@@ -1,5 +1,7 @@
 // Run the whole suite in a throw-away container with REPORTEK_DEPLOYMENT set,
 // since some code (and tests) only behave as CDR or BDR when it is.
+// python-cas (the bdr-cas extra, the versions of the BDR image) is installed
+// so that the EU Login tests run instead of being skipped.
 def runTests(String deployment) {
   node(label: 'docker') {
     def container = "${env.BUILD_TAG}-base-z5-tests-${deployment.toLowerCase()}"
@@ -17,7 +19,7 @@ def runTests(String deployment) {
                 -e GIT_CHANGE_ID="${CHANGE_ID}" \
                 -e REPORTEK_DEPLOYMENT="${DEPLOYMENT}" \
                 eeacms/reportek-base-dr:latest \
-                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && /docker-entrypoint.sh tests"
+                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && /docker-entrypoint.sh tests"
         '''
       }
     } finally {
@@ -171,7 +173,7 @@ pipeline {
                                 -e GIT_BRANCH="${BRANCH_NAME}" \
                                 -e GIT_CHANGE_ID="${CHANGE_ID}" \
                                 eeacms/reportek-base-dr:latest \
-                                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && bash /opt/zope/src/Products.Reportek/extras/coverage-all.sh"
+                                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && bash /opt/zope/src/Products.Reportek/extras/coverage-all.sh"
                             mkdir -p xunit-reports/CDR xunit-reports/BDR
                             docker cp "${CONTAINER_NAME}:/opt/zope/src/${GIT_NAME}/xunit-CDR/testreports/." xunit-reports/CDR/ || true
                             docker cp "${CONTAINER_NAME}:/opt/zope/src/${GIT_NAME}/xunit-BDR/testreports/." xunit-reports/BDR/ || true
