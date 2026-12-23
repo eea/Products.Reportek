@@ -293,31 +293,51 @@ def with_i18n_messages(html):
     return _ZCML_I18N_DECLARATION.sub("", html)
 
 
+def _has_template_element(html):
+    """Whether an element of ``html`` is in a template or i18n namespace."""
+    return any(
+        prefix.lower() in _TEMPLATE_PREFIXES or prefix.lower() == _I18N_PREFIX
+        for prefix in _PREFIXED_ELEMENT.findall(html)
+    )
+
+
+def _has_template_namespace(html):
+    """Whether ``html`` declares a template namespace, or a namespace that
+    cannot be told apart."""
+    declarations = _XMLNS_DECLARATION.findall(html)
+    if len(declarations) != len(_XMLNS.findall(html)):
+        return True
+    # the template engine decodes character references in the URI
+    return any(
+        _TEMPLATE_NAMESPACE.search(html_module.unescape(value))
+        for value in declarations
+    )
+
+
+def _has_template_attribute(html):
+    """Whether an attribute of ``html`` is a template attribute, or an i18n
+    one that does more than name a message."""
+    for prefix, name in _PREFIXED_ATTRIBUTE.findall(html):
+        prefix = prefix.lower()
+        if prefix in _TEMPLATE_PREFIXES:
+            return True
+        if prefix == _I18N_PREFIX and name.lower() not in _MESSAGE_ATTRIBUTES:
+            return True
+    return False
+
+
 def is_safe_to_compile(html):
     """Whether ``html`` can be compiled as a page template without running
     anything: none of its markup reaches the template engine's namespaces,
     apart from the i18n attributes that name messages.
     """
-    if _PROCESSING_INSTRUCTION.search(html) or _DATA_ATTRIBUTE.search(html):
-        return False
-    for prefix in _PREFIXED_ELEMENT.findall(html):
-        prefix = prefix.lower()
-        if prefix in _TEMPLATE_PREFIXES or prefix == _I18N_PREFIX:
-            return False
-    declarations = _XMLNS_DECLARATION.findall(html)
-    if len(declarations) != len(_XMLNS.findall(html)):
-        return False
-    for value in declarations:
-        # the template engine decodes character references in the URI
-        if _TEMPLATE_NAMESPACE.search(html_module.unescape(value)):
-            return False
-    for prefix, name in _PREFIXED_ATTRIBUTE.findall(html):
-        prefix = prefix.lower()
-        if prefix in _TEMPLATE_PREFIXES:
-            return False
-        if prefix == _I18N_PREFIX and name.lower() not in _MESSAGE_ATTRIBUTES:
-            return False
-    return True
+    return not (
+        _PROCESSING_INSTRUCTION.search(html)
+        or _DATA_ATTRIBUTE.search(html)
+        or _has_template_element(html)
+        or _has_template_namespace(html)
+        or _has_template_attribute(html)
+    )
 
 
 @implementer(IFeedback, IFeedbackHistory)

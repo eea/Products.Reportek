@@ -173,6 +173,16 @@ class FileStorageTest(BaseTest):
         self.assertTrue(compressed_size > 0)
         self.assertTrue(compressed_size != doc.rawsize())
 
+    def test_a_rewrite_that_is_not_compressed_is_read_as_is(self):
+        data_1 = b"the data, version one"
+        data_2 = b"the data, version two"
+        doc = create_document_with_data(data_1, compression="yes")
+        self.assertTrue(doc.is_compressed())
+        doc.data_file._toCompress = "no"
+        doc.manage_file_upload(create_upload_file(data_2))
+        self.assertFalse(doc.is_compressed())
+        self.assertEqual(doc_data(doc), data_2)
+
     def test_compress_keep_compressed(self):
         data = b"hello world, file for test!"
         doc = create_document_with_data(data, compression="auto")

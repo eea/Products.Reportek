@@ -39,6 +39,15 @@ class WorkOfOthersTest(PublishedTestBase):
         )
         self.assertEqual(self.wi.status, "active")
 
+    def test_a_step_without_roles_assigned_to_someone_is_theirs(self):
+        self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
+        self.set_step_roles()
+        self.env.activateWorkitem(self.wi.id, "someone_else")
+        self.assertRefusedByTheCheck(
+            "completeWorkitem", verdict="refused (assigned to another user)"
+        )
+        self.assertEqual(self.wi.status, "active")
+
     def test_the_assigned_user_completes(self):
         self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
         self.set_user_roles(["Member", "Reporter"])

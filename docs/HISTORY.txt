@@ -32,6 +32,7 @@ Changelog
         exceptions and assertions)
 * sonarqube fixes (naming, specific exceptions for registry and RabbitMQ
         failures, assertion order in the tests)
+* refactor: split complex functions into smaller steps; add tests
 
 102.5 - (2026-12-23)
 ---------------------------

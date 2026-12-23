@@ -98,6 +98,36 @@ _DIRECT_CALL_KEY = "_reportek_direct_call"
 ALLOWED_MANAGER = "allowed (manager)"
 
 
+def _role_verdict(
+    is_manager,
+    roles,
+    step_roles,
+    workitem,
+    username,
+    managers_only=False,
+    assignee_may=False,
+    assignee_only=False,
+):
+    """The verdict of EnvelopeInstance._check_workitem_roles, as logged: it
+    starts with "allowed" or with "refused"."""
+    actor = workitem.actor if workitem is not None else None
+    if is_manager:
+        return ALLOWED_MANAGER
+    if managers_only:
+        return "refused (managers only)"
+    if assignee_may and actor and actor == username:
+        return "allowed (assigned to them)"
+    if not step_roles:
+        verdict = "allowed (step without roles)"
+    elif roles & step_roles:
+        verdict = "allowed"
+    else:
+        verdict = "refused"
+    if assignee_only and verdict != "refused" and actor and actor != username:
+        return "refused (assigned to another user)"
+    return verdict
+
+
 class EnvelopeInstance(CatalogAware, Folder, object):
     """The Envelope class subclasses from EnvelopeInstance which implements
     the workflow operations
@@ -694,33 +724,19 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         user = security_manager.getUser()
         roles = set(user.getRolesInContext(self))
         step_roles = self._step_roles(workitem)
-        if "Manager" in roles or security_manager.checkPermission(
+        is_manager = "Manager" in roles or security_manager.checkPermission(
             manage_openflow, self
-        ):
-            verdict = ALLOWED_MANAGER
-        elif managers_only:
-            verdict = "refused (managers only)"
-        elif (
-            assignee_may
-            and workitem is not None
-            and workitem.actor
-            and workitem.actor == user.getUserName()
-        ):
-            verdict = "allowed (assigned to them)"
-        elif not step_roles:
-            verdict = "allowed (step without roles)"
-        elif roles & step_roles:
-            verdict = "allowed"
-        else:
-            verdict = "refused"
-        if (
-            assignee_only
-            and verdict in ("allowed", "allowed (step without roles)")
-            and workitem is not None
-            and workitem.actor
-            and workitem.actor != user.getUserName()
-        ):
-            verdict = "refused (assigned to another user)"
+        )
+        verdict = _role_verdict(
+            is_manager,
+            roles,
+            step_roles,
+            workitem,
+            user.getUserName(),
+            managers_only=managers_only,
+            assignee_may=assignee_may,
+            assignee_only=assignee_only,
+        )
         refused = verdict.startswith("refused")
         logger.log(
             logging.WARNING if refused else logging.INFO,
@@ -1135,48 +1151,54 @@ class EnvelopeInstance(CatalogAware, Folder, object):
     def getDestinations(self, workitem_id, path=None):
         process = self.unrestrictedTraverse(self.process_path)
         if path:
-            # only a transition that leaves the workitem's activity
-            activity = self.getActivity(workitem_id)
-            transition = getattr(aq_base(process), str(path), None)
-            if (
-                activity is None
-                or getattr(transition, "meta_type", None) != METATYPE_TRANSITION
-                or transition.From != activity.id
-            ):
-                raise BadRequest("Not a transition from this step")
-            # the route the workflow takes itself (its conditions, the
-            # branches of a split), unless a manager forces another
-            if not self._manages_workflow():
-                routed = self.getNextTransitions(workitem_id)
-                if str(path) not in routed:
-                    raise BadRequest("The workflow does not take this transition")
-                if activity.split_mode == "and" and len(routed) > 1:
-                    raise BadRequest("This step goes on all its transitions")
-            transition_list = [str(path)]
+            transition_list = [self._chosen_transition(process, workitem_id, path)]
         else:
             transition_list = self.getNextTransitions(workitem_id)
-        destinations = []
+        return [
+            self._destination(process, transition_id)
+            for transition_id in transition_list
+        ]
 
-        for transition_id in transition_list:
-            activity_to_id = getattr(process, transition_id).To
-            # the activity of this process, not one acquired from elsewhere
-            activity_to = getattr(aq_base(process), activity_to_id, None)
-            if getattr(activity_to, "meta_type", None) != METATYPE_ACTIVITY:
-                raise BadRequest("The transition leads to no step")
-            activity_to = process._getOb(activity_to_id)
-            if activity_to.join_mode == "and":
-                blocked_init = activity_to.getIncomingTransitionsNumber() - 1
-            else:
-                blocked_init = 0
+    def _chosen_transition(self, process, workitem_id, path):
+        """The id of the transition ``path``, checked: it leaves the
+        workitem's activity and, unless a manager forces another, it is the
+        route the workflow takes itself (its conditions, the branches of a
+        split)."""
+        activity = self.getActivity(workitem_id)
+        transition = getattr(aq_base(process), str(path), None)
+        if (
+            activity is None
+            or getattr(transition, "meta_type", None) != METATYPE_TRANSITION
+            or transition.From != activity.id
+        ):
+            raise BadRequest("Not a transition from this step")
+        if not self._manages_workflow():
+            routed = self.getNextTransitions(workitem_id)
+            if str(path) not in routed:
+                raise BadRequest("The workflow does not take this transition")
+            if activity.split_mode == "and" and len(routed) > 1:
+                raise BadRequest("This step goes on all its transitions")
+        return str(path)
 
-            destinations.append(
-                {
-                    "activity_to_id": activity_to_id,
-                    "blocked_init": blocked_init,
-                    "process_to_id": process.id,
-                }
-            )
-        return destinations
+    @staticmethod
+    def _destination(process, transition_id):
+        """Where the transition leads: its activity, and how many of the
+        activity's incoming transitions an "and" join still waits for."""
+        activity_to_id = getattr(process, transition_id).To
+        # the activity of this process, not one acquired from elsewhere
+        activity_to = getattr(aq_base(process), activity_to_id, None)
+        if getattr(activity_to, "meta_type", None) != METATYPE_ACTIVITY:
+            raise BadRequest("The transition leads to no step")
+        activity_to = process._getOb(activity_to_id)
+        if activity_to.join_mode == "and":
+            blocked_init = activity_to.getIncomingTransitionsNumber() - 1
+        else:
+            blocked_init = 0
+        return {
+            "activity_to_id": activity_to_id,
+            "blocked_init": blocked_init,
+            "process_to_id": process.id,
+        }
 
     def _queue_forwarder_message(self, workitem_id, activity_id):
         """Ask the forwarder (RabbitMQ) to go on with the envelope, which it

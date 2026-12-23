@@ -261,6 +261,40 @@ def _zip_info(name):
     return info
 
 
+def _zip_envelope(outzd, env_ob, with_history):
+    """Add to the zip, in a folder named as the envelope's title, the
+    envelope's documents the user can view and its metadata, README and,
+    ``with_history``, history."""
+    from . import zip_content
+
+    env_name = env_ob.title
+    for doc in env_ob.objectValues(METATYPE_DOCUMENT):
+        if getSecurityManager().checkPermission(view, doc):
+            _zip_document(outzd, "%s/%s" % (env_name, str(doc.getId())), doc)
+    texts = [
+        ("metadata.txt", zip_content.get_metadata_content(env_ob)),
+        ("README.txt", zip_content.get_readme_content(env_ob)),
+    ]
+    if with_history:
+        texts.append(("history.txt", zip_content.get_history_content(env_ob)))
+    for name, content in texts:
+        if isinstance(content, str):
+            content = content.encode("utf-8")
+        outzd.writestr(_zip_info("%s/%s" % (env_name, name)), content)
+
+
+def _zip_document(outzd, name, doc):
+    """Add the file of ``doc`` to the zip as ``name``, as it is read."""
+    with doc.data_file.open() as doc_file:
+        with outzd.open(
+            _zip_info(name),
+            "w",
+            force_zip64=doc.data_file.size >= ZIP64_LIMIT,
+        ) as zip_entry:
+            for chunk in RepUtils.iter_file_data(doc_file):
+                zip_entry.write(chunk)
+
+
 def _drop_empty_values(kwargs):
     """Remove the search parameters that are None or an empty string."""
     for key in [key for key, value in kwargs.items() if value in [None, ""]]:
@@ -1795,8 +1829,6 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         Only the released envelopes the user can view are added, and their
         history only for logged in users, as on the envelope.
         """
-        from . import zip_content
-
         envelopes = RepUtils.utConvertToList(envelopes)
 
         if len(envelopes) == 0:
@@ -1816,43 +1848,12 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         try:
             with ZipFile(tmpfile, "w", ZIP_DEFLATED) as outzd:
                 for env_ob in env_objs:
-                    if env_ob is None or not security_manager.checkPermission(
-                        view, env_ob
+                    if (
+                        env_ob is not None
+                        and security_manager.checkPermission(view, env_ob)
+                        and env_ob.released
                     ):
-                        continue
-
-                    if env_ob.released:
-                        env_name = env_ob.title
-                        for doc in env_ob.objectValues(METATYPE_DOCUMENT):
-                            if getSecurityManager().checkPermission(view, doc):
-                                with doc.data_file.open() as doc_file:
-                                    with outzd.open(
-                                        _zip_info(
-                                            "%s/%s" % (env_name, str(doc.getId()))
-                                        ),
-                                        "w",
-                                        force_zip64=doc.data_file.size >= ZIP64_LIMIT,
-                                    ) as zip_entry:
-                                        for chunk in RepUtils.iter_file_data(doc_file):
-                                            zip_entry.write(chunk)
-
-                        texts = [
-                            ("metadata.txt", zip_content.get_metadata_content(env_ob)),
-                            ("README.txt", zip_content.get_readme_content(env_ob)),
-                        ]
-                        if with_history:
-                            texts.append(
-                                (
-                                    "history.txt",
-                                    zip_content.get_history_content(env_ob),
-                                )
-                            )
-                        for name, content in texts:
-                            if isinstance(content, str):
-                                content = content.encode("utf-8")
-                            outzd.writestr(
-                                _zip_info("%s/%s" % (env_name, name)), content
-                            )
+                        _zip_envelope(outzd, env_ob, with_history)
 
             size = tmpfile.seek(0, os.SEEK_END)
             tmpfile.seek(0)

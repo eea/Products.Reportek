@@ -606,46 +606,58 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             assertion = None
             self._markSessionLevelRequired(request)
         if not assertion:
-            ticket = request.form.get("ticket") or request.get("ticket")
-            if not ticket:
+            assertion = self._assertionFromTicket(request, session)
+            if not assertion:
                 return None
-            service = self.getService(raw=True)
-            try:
-                assertion = self.validateServiceTicket(service, ticket)
-            except AuthenticationLevelTooLow as error:
-                # the user did log in, with a weaker login than the site
-                # requires: say so, instead of showing the page anonymous
-                LOG.warning("CAS login refused: %s", error)
-                self._markLevelRequired(request, ticket)
-                return None
-            except Exception:
-                LOG.warning("CAS service ticket validation failed", exc_info=True)
-                return None
-
-            if session is None:
-                session = self._getRequestSession(request, create=True)
-            if session is not None:
-                session = self._rotateSession(request, session)
-                session_id = self._getSessionKey(session)
-                if session_id:
-                    self._addSession(ticket, session_id)
-                    # The user just re-authenticated against CAS, so a stale
-                    # revocation must not follow them into the new session.
-                    self._clearRevocation(session_id)
-                if self.useSession:
-                    session.set(self.CAS_ASSERTION, assertion)
-                    # the session keeps the login: the ticket can go
-                    self._markTicketRedirect(request, ticket)
-            else:
-                LOG.warning(
-                    "CAS assertion validated but no session data could be created"
-                )
-            self._mapAssertionUser(assertion)
 
         principal = assertion.getPrincipal()
         creds["login"] = self._getLoginFromPrincipal(principal)
         creds["display_name"] = self._getDisplayNameFromPrincipal(principal)
         return creds
+
+    def _assertionFromTicket(self, request, session):
+        """The assertion of the request's CAS ticket, validated, or None.
+
+        The session (made if needed, then rotated) keeps the login, and the
+        ticket is mapped to it for the single logout."""
+        ticket = request.form.get("ticket") or request.get("ticket")
+        if not ticket:
+            return None
+        service = self.getService(raw=True)
+        try:
+            assertion = self.validateServiceTicket(service, ticket)
+        except AuthenticationLevelTooLow as error:
+            # the user did log in, with a weaker login than the site
+            # requires: say so, instead of showing the page anonymous
+            LOG.warning("CAS login refused: %s", error)
+            self._markLevelRequired(request, ticket)
+            return None
+        except Exception:
+            LOG.warning("CAS service ticket validation failed", exc_info=True)
+            return None
+
+        if session is None:
+            session = self._getRequestSession(request, create=True)
+        if session is not None:
+            self._keepLogin(request, session, ticket, assertion)
+        else:
+            LOG.warning("CAS assertion validated but no session data could be created")
+        self._mapAssertionUser(assertion)
+        return assertion
+
+    def _keepLogin(self, request, session, ticket, assertion):
+        """Rotate the session, map the ticket to it and keep the assertion."""
+        session = self._rotateSession(request, session)
+        session_id = self._getSessionKey(session)
+        if session_id:
+            self._addSession(ticket, session_id)
+            # The user just re-authenticated against CAS, so a stale
+            # revocation must not follow them into the new session.
+            self._clearRevocation(session_id)
+        if self.useSession:
+            session.set(self.CAS_ASSERTION, assertion)
+            # the session keeps the login: the ticket can go
+            self._markTicketRedirect(request, ticket)
 
     def _identifierFromPrincipal(self, principal, identifier):
         meta = principal.meta or {}

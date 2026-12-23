@@ -149,36 +149,13 @@ class FileContainer(Persistent):
         try:
             file_handle = self._open_blob(mode[0])
             orig_close = file_handle.close
-            zip_close = None
 
             if mode[0] == "r":
-                if self.compressed_safe and not skip_decompress:
-                    file_handle = GzipFile(fileobj=file_handle, mode="rb")
-                    zip_close = file_handle.close
-                elif self.compressed_safe:
-                    logger.debug("Serving compressed as client asked for AE gzip")
-            elif mode[0] == "w":
-                # GzipFile will not call fileobj.close() on its own
-                # because the user that called open should also handle close...
-                # The buffer is already compressed, avoid double compression
-                if skip_decompress:
-                    file_handle = GzipFileRaw(
-                        mode="wb",
-                        fileobj=file_handle,
-                        crc=crc,
-                        orig_size=orig_size or 0,
-                    )
-                    zip_close = file_handle.close
-                    self.compressed_safe = True
-                # The file could have been compressed but we excluded it
-                # from COMP_TYPES. So if it shouldn't be compressed no
-                # more then it shall become uncompressed on this write
-                elif self._shouldCompress():
-                    file_handle = GzipFile(fileobj=file_handle, mode="wb")
-                    zip_close = file_handle.close
-                    self.compressed_safe = True
-                else:
-                    self.compressed_safe = False
+                file_handle, zip_close = self._reading(file_handle, skip_decompress)
+            else:
+                file_handle, zip_close = self._writing(
+                    file_handle, skip_decompress, crc, orig_size
+                )
 
             def close_all():
                 if zip_close:
@@ -191,6 +168,42 @@ class FileContainer(Persistent):
             return file_handle
         except (IOError, POSKeyError):
             raise StorageError
+
+    def _reading(self, file_handle, skip_decompress):
+        """The blob opened for reading, uncompressed unless the caller serves
+        it compressed; and the close of the gzip layer, if any."""
+        if self.compressed_safe and not skip_decompress:
+            file_handle = GzipFile(fileobj=file_handle, mode="rb")
+            return file_handle, file_handle.close
+        if self.compressed_safe:
+            logger.debug("Serving compressed as client asked for AE gzip")
+        return file_handle, None
+
+    def _writing(self, file_handle, skip_decompress, crc, orig_size):
+        """The blob opened for writing, compressed when it should be; and the
+        close of the gzip layer, if any.
+
+        GzipFile will not call fileobj.close() on its own: the caller of
+        open also handles the close."""
+        # The buffer is already compressed, avoid double compression
+        if skip_decompress:
+            file_handle = GzipFileRaw(
+                mode="wb",
+                fileobj=file_handle,
+                crc=crc,
+                orig_size=orig_size or 0,
+            )
+            self.compressed_safe = True
+            return file_handle, file_handle.close
+        # The file could have been compressed but we excluded it
+        # from COMP_TYPES. So if it shouldn't be compressed no
+        # more then it shall become uncompressed on this write
+        if self._shouldCompress():
+            file_handle = GzipFile(fileobj=file_handle, mode="wb")
+            self.compressed_safe = True
+            return file_handle, file_handle.close
+        self.compressed_safe = False
+        return file_handle, None
 
     def _update_metadata(self, fs_path, orig_size, preserve_mtime):
         # Remove this after migration is complete

@@ -84,6 +84,22 @@ def _enabled_in_env():
     return os.environ.get("REGISTRY_SHARED_CACHE", "").lower() in ("1", "true", "yes")
 
 
+def _count_keys(keys, found, sample):
+    """Add the cache keys to the counts by kind and to the sample to size;
+    return how many of them are locks."""
+    locks = 0
+    for key in keys:
+        key = key.decode() if isinstance(key, bytes) else key
+        parts = key[len(KEY_PREFIX) + 1 :].split(":")
+        if parts[-1] == "lock":
+            locks += 1
+            continue
+        found[parts[0]] = found.get(parts[0], 0) + 1
+        if len(sample) < SIZED_ENTRIES:
+            sample.append((parts[0], key))
+    return locks
+
+
 class SharedCache:
     """Gets what the registry answered from Valkey, or asks the registry."""
 
@@ -371,24 +387,7 @@ class SharedCache:
 
     def _entries(self, client):
         """The entries of the cache by kind, with the size of the ones sampled."""
-        found = {}
-        locks = 0
-        sample = []
-        cursor = 0
-        deadline = time() + SCAN_SECONDS
-        for _ in range(SCAN_ROUNDS):
-            cursor, keys = client.scan(cursor, match=KEY_PREFIX + ":*", count=1000)
-            for key in keys:
-                key = key.decode() if isinstance(key, bytes) else key
-                parts = key[len(KEY_PREFIX) + 1 :].split(":")
-                if parts[-1] == "lock":
-                    locks += 1
-                    continue
-                found[parts[0]] = found.get(parts[0], 0) + 1
-                if len(sample) < SIZED_ENTRIES:
-                    sample.append((parts[0], key))
-            if not cursor or time() > deadline:
-                break
+        found, locks, sample, cursor = self._scan(client)
         sizes = self._sizes(client, sample)
         entries = []
         for name in sorted(found):
@@ -403,6 +402,25 @@ class SharedCache:
                 }
             )
         return entries, locks, bool(cursor)
+
+    @staticmethod
+    def _scan(client):
+        """Count the cache keys by kind, for a few rounds or seconds at most.
+
+        Returns the counts, the number of locks, a sample of (kind, key) to
+        size, and the cursor where the scan stopped (0 when it finished).
+        """
+        found = {}
+        locks = 0
+        sample = []
+        cursor = 0
+        deadline = time() + SCAN_SECONDS
+        for _ in range(SCAN_ROUNDS):
+            cursor, keys = client.scan(cursor, match=KEY_PREFIX + ":*", count=1000)
+            locks += _count_keys(keys, found, sample)
+            if not cursor or time() > deadline:
+                break
+        return found, locks, sample, cursor
 
     def _sizes(self, client, sample):
         """The sizes of the sampled entries by kind: not having them is not an error."""
