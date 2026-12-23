@@ -118,14 +118,14 @@ def checkMigration(module_name):
                 version = kwargs.pop("version", version)
 
             def _trackMigration():
-                thisUpdate = migs.get(this_update_name)
-                if not thisUpdate:
-                    thisUpdate = MigrationEntry(this_update_name, version)
-                    migs[this_update_name] = thisUpdate
+                this_update = migs.get(this_update_name)
+                if not this_update:
+                    this_update = MigrationEntry(this_update_name, version)
+                    migs[this_update_name] = this_update
                 elif version:
-                    if thisUpdate.version >= version:
+                    if this_update.version >= version:
                         return None
-                return thisUpdate
+                return this_update
 
             # the real update (it will also commit)
             ret = migrationFunc(app, *args, **kwargs)
