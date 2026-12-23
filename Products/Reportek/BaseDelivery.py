@@ -12,6 +12,16 @@ from Products.Reportek.RepUtils import parse_uri, xmlEncode
 
 END_OF_JUNE = "06/30"
 END_OF_DECEMBER = "12/31"
+# feedback titles that say a delivery was not accepted
+NO_DELIVERY_MSGS = (
+    "Data delivery was not acceptable",
+    "Non-acceptance of F-gas report",
+)
+
+
+def _as_text(value):
+    """``value`` as text: bytes are decoded from UTF-8."""
+    return value if isinstance(value, str) else value.decode("utf-8")
 
 
 @implementer(IBaseDelivery)
@@ -201,50 +211,38 @@ class BaseDelivery(ReportekContent):
 
     def get_export_data(self, format="xls"):
         """Return data for export"""
-        env_data = {}
-        if getSecurityManager().checkPermission("View", self):
-            if format == "xls":
-                accepted = True
-                for fileObj in self.objectValues("Report Feedback"):
-                    no_delivery_msgs = (
-                        "Data delivery was not acceptable",
-                        "Non-acceptance of F-gas report",
-                    )
-                    if fileObj.title in no_delivery_msgs:
-                        accepted = False
+        if not getSecurityManager().checkPermission("View", self) or format != "xls":
+            return {}
+        accepted = not any(
+            feedback.title in NO_DELIVERY_MSGS
+            for feedback in self.objectValues("Report Feedback")
+        )
+        company_meta = self.aq_parent.get_zope_company_meta()
+        company_id = getattr(self.aq_parent, "company_id", "-")
+        company, userid = self._export_company(company_meta)
+        obligations = [obl[0] for obl in self.getObligations()]
+        return {
+            "company_id": company_id,
+            "path": self.absolute_url_path(),
+            "country": self.getCountryName(),
+            "company": _as_text(company),
+            "userid": userid,
+            "title": _as_text(self.title),
+            "id": self.id,
+            "years": "{0}-{1}".format(self.year, self.endyear),
+            "end_year": self.endyear,
+            "obligation": obligations[0] if obligations else "Unknown",
+            "accepted": accepted,
+        }
 
-                company_id = "-"
-                company_meta = self.aq_parent.get_zope_company_meta()
-                if hasattr(self.aq_parent, "company_id"):
-                    company_id = self.aq_parent.company_id
-                company = "-"
-                userid = "-"
-                if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR:
-                    company = (
-                        company_meta[0] if company_meta[0] else self.aq_parent.title
-                    )
-                    userid = company_meta[1] if company_meta[1] else self.aq_parent.id
-                obligations = [obl[0] for obl in self.getObligations()]
-
-                env_data = {
-                    "company_id": company_id,
-                    "path": self.absolute_url_path(),
-                    "country": self.getCountryName(),
-                    "company": company
-                    if isinstance(company, str)
-                    else company.decode("utf-8"),
-                    "userid": userid,
-                    "title": self.title
-                    if isinstance(self.title, str)
-                    else self.title.decode("utf-8"),
-                    "id": self.id,
-                    "years": "{0}-{1}".format(self.year, self.endyear),
-                    "end_year": self.endyear,
-                    "obligation": obligations[0] if obligations else "Unknown",
-                    "accepted": accepted,
-                }
-
-        return env_data
+    def _export_company(self, company_meta):
+        """The company and user id of the delivery, for the export: on BDR
+        those of the company (or of the parent folder), elsewhere none."""
+        if REPORTEK_DEPLOYMENT != DEPLOYMENT_BDR:
+            return "-", "-"
+        company = company_meta[0] if company_meta[0] else self.aq_parent.title
+        userid = company_meta[1] if company_meta[1] else self.aq_parent.id
+        return company, userid
 
     security.declareProtected("View", "get_custom_cobjs_rdf_meta")
 

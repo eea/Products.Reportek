@@ -91,6 +91,18 @@ def invoke_conversion_service(server_name, method_name, url):
     return method(url)
 
 
+def _uns_filter(country_name, obligation, event_type=""):
+    """The UNS subscription filter for the country and obligation, and the
+    event type when one is given."""
+    uns_filter = {
+        "http://rod.eionet.europa.eu/schema.rdf#locality": country_name,
+        "http://rod.eionet.europa.eu/schema.rdf#obligation": obligation,
+    }
+    if event_type:
+        uns_filter["http://rod.eionet.europa.eu/schema.rdf#event_type"] = event_type
+    return uns_filter
+
+
 class EnvelopeCustomDataflows(Toolz):
     """This class which Envelope subclasses from contains functions
     specific to one or more dataflows.
@@ -1101,31 +1113,13 @@ class EnvelopeCustomDataflows(Toolz):
             for w in self.getListOfWorkitems():
                 if w.actor != "openflow_engine" and w.actor not in actors:
                     actors.append(w.actor)
-            filters = []
             country_name = str(
                 engine.localities_dict().get(self.country, {"name": "Unknown"})["name"]
             )
-            for df in self.dataflow_uris:
-                if event_type:
-                    filters.append(
-                        {
-                            "http://rod.eionet.europa.eu/schema.rdf#locality": country_name,  # noqa
-                            "http://rod.eionet.europa.eu/schema.rdf#obligation": engine.getDataflowTitle(  # noqa
-                                df
-                            ),  # noqa
-                            "http://rod.eionet.europa.eu/schema.rdf#event_type": event_type,  # noqa
-                        }
-                    )  # noqa
-                else:
-                    filters.append(
-                        {
-                            "http://rod.eionet.europa.eu/schema.rdf#locality": country_name,  # noqa
-                            "http://rod.eionet.europa.eu/schema.rdf#obligation": engine.getDataflowTitle(  # noqa
-                                df
-                            ),
-                        }
-                    )  # noqa
-
+            filters = [
+                _uns_filter(country_name, engine.getDataflowTitle(df), event_type)
+                for df in self.dataflow_uris
+            ]
             engine.uns_subscribe_actors(actors, filters)
 
     security.declareProtected(change_envelopes, "uploadGISfiles")

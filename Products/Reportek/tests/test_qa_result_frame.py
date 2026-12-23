@@ -265,8 +265,9 @@ class QAResultFrameTest(QATestBase):
     def test_a_user_who_cannot_view_the_file_is_refused(self):
         from AccessControl import Unauthorized
 
+        refused = Unauthorized("no")
         with self.assertRaises(Unauthorized):
-            self.failing(Unauthorized("no"))
+            self.failing(refused)
         self.assertNotIn("note_title", self.session)
 
 

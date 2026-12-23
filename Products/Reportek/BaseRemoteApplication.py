@@ -184,26 +184,29 @@ class BaseRemoteApplication(SimpleItem):
         for f in files:
             archive.setcurrentfile(f)
             f_name = envelope.cook_file_id(f)
-            if f_name:
-                if f_name.endswith(".html"):
-                    content = archive.read()
-                    preview = self.store_feedback_content(
-                        feedback_ob,
-                        content,
-                        CONTENT_TYPE_HTML,
-                        limit=FEEDBACKTEXT_LIMIT,
-                    )
-                    fb_status, fb_message = self.extract_metadata(
-                        string_content=preview
-                    )
-                    feedback_ob.feedback_status = fb_status
-                    if fb_status == "BLOCKER":
-                        wk.blocker = True
-                    if fb_status == "FAILED":
-                        wk.failure = True
-                    feedback_ob.message = fb_message
-                else:
-                    feedback_ob.manage_uploadFeedback(archive, filename=f_name)
+            if not f_name:
+                continue
+            if f_name.endswith(".html"):
+                self._html_feedback_text(feedback_ob, archive.read(), wk)
+            else:
+                feedback_ob.manage_uploadFeedback(archive, filename=f_name)
+
+    def _html_feedback_text(self, feedback_ob, content, wk):
+        """Store the HTML result as the feedback text, with the status and
+        message it gives; a blocker or a failure marks the workitem."""
+        preview = self.store_feedback_content(
+            feedback_ob,
+            content,
+            CONTENT_TYPE_HTML,
+            limit=FEEDBACKTEXT_LIMIT,
+        )
+        fb_status, fb_message = self.extract_metadata(string_content=preview)
+        feedback_ob.feedback_status = fb_status
+        if fb_status == "BLOCKER":
+            wk.blocker = True
+        if fb_status == "FAILED":
+            wk.failure = True
+        feedback_ob.message = fb_message
 
     def add_html_feedback(
         self, rfile, fb, wk, l_file_id, l_ret, job_id, restricted=False

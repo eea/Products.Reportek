@@ -38,6 +38,9 @@ Changelog
 * refactor: split more complex functions (adding envelopes, the
         collection paths from the registry, running a QA script, the QA
         results callback, dataflow schemas, FME uploaded files); add tests
+* refactor: split more complex functions (the export data of deliveries,
+        cataloging, UNS subscriptions, zipped QA feedback, the query string
+        helper of collections); add tests
 
 102.5 - (2026-12-23)
 ---------------------------
