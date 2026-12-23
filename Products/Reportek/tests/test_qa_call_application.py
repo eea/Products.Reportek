@@ -42,9 +42,7 @@ class CallApplicationTest(unittest.TestCase):
         )
         self.assertFalse(finish.called)
         names = [c[0] for c in app.mock_calls]
-        self.assertLess(
-            names.index(analyze._mock_name), names.index("_follow_up_jobs")
-        )
+        self.assertLess(names.index(analyze._mock_name), names.index("_follow_up_jobs"))
 
         # analysed: follow the jobs up
         app, analyze, finish, workitem, request = self.call(cls, 1)
