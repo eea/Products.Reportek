@@ -228,6 +228,16 @@ lookup_stats = LookupStats()
 RegistryCache.shared_cache.stats = lookup_stats
 
 
+def _audit_paths(auditors):
+    """The verification envelopes of an auditor, as paths."""
+    audit_paths = []
+    for auditor in auditors:
+        ver = auditor.get("verification_envelope_url")
+        if ver:
+            audit_paths.append(ver.lstrip("/"))
+    return audit_paths
+
+
 class RegistryUnavailable(Exception):
     """The registry did not answer, or answered with a server error.
 
@@ -694,66 +704,63 @@ class FGASRegistryAPI(BaseRegistryAPI):
         response = self._lookup(
             url, params=params, headers={"Authorization": self.token}
         )
-        rep_paths = {}
         paths = []
         prev_paths = []
         audit_paths = []
-
-        def build_paths(c, c_code):
-            path = None
-            try:
-                path = self.buildCollectionPath(
-                    c["domain"],
-                    c_code,
-                    str(c["company_id"]),
-                    c["collection_id"],
-                )
-                if not path:
-                    raise ValueError("Cannot form path with company data: %s" % str(c))
-            except Exception as e:
-                logger.warning(
-                    """Error in company data received from """
-                    """SatelliteRegistry: %s""" % repr(e)
-                )
-
-            return path
-
         if response.status_code == requests.codes.ok:
             data = response.json()
             if isinstance(data, list):
                 data = {"reporter": data, "auditor": []}
             if data.get("auditor", []):
-                for auditor in data["auditor"]:
-                    ver = auditor.get("verification_envelope_url")
-                    if ver:
-                        if ver.startswith("/"):
-                            ver = ver.lstrip("/")
-                        audit_paths.append(ver)
+                audit_paths = _audit_paths(data["auditor"])
             else:
-                authpaths = data["reporter"]
-                for c in authpaths:
-                    c_code = c.get("country")
-                    if c.get("representative_country"):
-                        c_code = c.get("representative_country")
-                    path = build_paths(c, c_code)
-                    if path:
-                        paths.append(path)
-                    for lr in c.get("represent_history", []):
-                        lr_address = lr.get("address", {})
-                        lr_c = lr_address.get("country")
-                        if lr_c:
-                            lr_c_code = lr_c.get("code")
-                            prev_path = build_paths(c, lr_c_code)
-                            prev_paths.append(prev_path)
-                    for c_hist in c.get("country_history", []):
-                        path = build_paths(c, c_hist)
-                        prev_paths.append(path)
-
-        rep_paths["paths"] = paths
-        rep_paths["prev_paths"] = prev_paths
-        rep_paths["audit_paths"] = audit_paths
-
+                paths, prev_paths = self._reporter_paths(data["reporter"])
+        rep_paths = {
+            "paths": paths,
+            "prev_paths": prev_paths,
+            "audit_paths": audit_paths,
+        }
         return rep_paths, response.status_code == requests.codes.ok
+
+    def _reporter_paths(self, companies):
+        """The paths of the collections of a reporter's companies, and the
+        previous ones (of former representatives and countries)."""
+        paths = []
+        prev_paths = []
+        for c in companies:
+            c_code = c.get("country")
+            if c.get("representative_country"):
+                c_code = c.get("representative_country")
+            path = self._company_path(c, c_code)
+            if path:
+                paths.append(path)
+            for lr in c.get("represent_history", []):
+                lr_c = lr.get("address", {}).get("country")
+                if lr_c:
+                    prev_paths.append(self._company_path(c, lr_c.get("code")))
+            for c_hist in c.get("country_history", []):
+                prev_paths.append(self._company_path(c, c_hist))
+        return paths, prev_paths
+
+    def _company_path(self, c, c_code):
+        """The path of the company's collection in the country, or None
+        (logged) when the company data cannot form one."""
+        path = None
+        try:
+            path = self.buildCollectionPath(
+                c["domain"],
+                c_code,
+                str(c["company_id"]),
+                c["collection_id"],
+            )
+            if not path:
+                raise ValueError("Cannot form path with company data: %s" % str(c))
+        except Exception as e:
+            logger.warning(
+                """Error in company data received from """
+                """SatelliteRegistry: %s""" % repr(e)
+            )
+        return path
 
     def existsCompany(self, params, domain="FGAS"):
         url = "/".join([self.baseUrl, "undertaking", domain, "filter"])

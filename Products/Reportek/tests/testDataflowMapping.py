@@ -257,6 +257,27 @@ class DFMTestCase(BaseUnitTest):
             ),
         )
 
+    def test_getSchemaObjectsForDataflow_from_the_catalog(self):
+        obligation = "http://rod.eionet.eu.int/obligations/22"
+        schema1 = "http://schema.xx/schema1.xsd"
+        schema2 = "http://schema.xx/schema2.xsd"
+        schema3 = "http://schema.xx/schema3.xsd"
+        self.add_mapping("test1", "test title", obligation, [schema1], [schema2])
+        self.add_mapping("test2", "test title", obligation, [], [schema3])
+        brains = [
+            Mock(getObject=Mock(return_value=self.mappings[oid]))
+            for oid in ("test1", "test2")
+        ]
+        self.mappings.get_dataflow_mapping_records = Mock(return_value=brains)
+
+        every = self.mappings.getSchemaObjectsForDataflows(obligation, False)
+        self.assertEqual([s["url"] for s in every], [schema1, schema2, schema3])
+        with_webforms = self.mappings.getSchemaObjectsForDataflows(obligation, True)
+        self.assertEqual([s["url"] for s in with_webforms], [schema2, schema3])
+        self.mappings.get_dataflow_mapping_records.assert_called_with(
+            obligation, True, True
+        )
+
     def test_getSchemaObjectsForDataflow(self):
         obligation = "http://rod.eionet.eu.int/obligations/22"
         schema1 = "http://schema.xx/schema1.xsd"

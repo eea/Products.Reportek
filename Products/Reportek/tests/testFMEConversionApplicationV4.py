@@ -105,6 +105,45 @@ class FMEConversionApplicationV4Test(BaseUnitTest):
         setattr(app, "workitem", workitem)
         return app, workitem, env
 
+    # ------------------------------------------------------- uploaded files
+    def _uploaded(self, paths, file_types="", gml_ids=(), **kwargs):
+        app, workitem, env = self._make_app()
+        app.FMEFileTypes = file_types
+        workitem.fme_app["upload"]["paths"] = list(paths)
+        env.objectIds.return_value = list(gml_ids)
+        return app.get_uploaded_files("workitem", **kwargs)
+
+    def test_the_single_file_is_the_last_one_of_the_first_type_found(self):
+        paths = ["a.gml", "b.xml", "c.gml", "d.xml"]
+        self.assertEqual(self._uploaded(paths, "xml\ngml", single_file=True), "d.xml")
+        self.assertEqual(self._uploaded(paths, "GML", single_file=True), "c.gml")
+
+    def test_without_a_file_of_the_types_the_single_file_is_a_zip(self):
+        paths = ["a.gml", "b.zip", "c.ZIP", "d.txt"]
+        self.assertEqual(self._uploaded(paths, "xml", single_file=True), "b.zip")
+        self.assertEqual(self._uploaded(paths, single_file=True), "b.zip")
+
+    def test_without_a_zip_the_single_file_is_the_last_one(self):
+        self.assertEqual(self._uploaded(["a.gml", "b.txt"], single_file=True), "b.txt")
+
+    def test_the_shapefile_is_the_last_one_not_converted_yet(self):
+        paths = ["a.shp", "b.zip", "c.gml"]
+        self.assertEqual(self._uploaded(paths, shapefile=True), "b.zip")
+        # b was converted already: b.gml is in the envelope
+        self.assertEqual(
+            self._uploaded(paths, gml_ids=["b.gml", "x.txt"], shapefile=True),
+            "a.shp",
+        )
+        self.assertEqual(
+            self._uploaded(paths, gml_ids=["a.gml", "b.gml"], shapefile=True),
+            paths,
+        )
+
+    def test_all_the_files_without_a_choice_or_any_file(self):
+        self.assertEqual(self._uploaded(["a.gml", "b.zip"]), ["a.gml", "b.zip"])
+        self.assertEqual(self._uploaded([], single_file=True), [])
+        self.assertEqual(self._uploaded([], shapefile=True), [])
+
     # ------------------------------------------------------------- upload
     def _upload(self, app):
         doc = Mock()

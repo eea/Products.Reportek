@@ -35,6 +35,9 @@ Changelog
 * refactor: split complex functions into smaller steps; add tests
 * refactor: split more complex functions (CAS ticket validation, zip
         selection, FME settings and jobs, obligation lock form); add tests
+* refactor: split more complex functions (adding envelopes, the
+        collection paths from the registry, running a QA script, the QA
+        results callback, dataflow schemas, FME uploaded files); add tests
 
 102.5 - (2026-12-23)
 ---------------------------

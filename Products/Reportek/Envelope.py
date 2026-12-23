@@ -157,6 +157,31 @@ manage_addEnvelopeForm = PageTemplateFile(
 )
 
 
+YEAR_PARTS = [
+    "WHOLE_YEAR",
+    "FIRST_HALF",
+    "SECOND_HALF",
+    "FIRST_QUARTER",
+    "SECOND_QUARTER",
+    "THIRD_QUARTER",
+    "FOURTH_QUARTER",
+]
+MONTHS = [
+    "JANUARY",
+    "FEBRUARY",
+    "MARCH",
+    "APRIL",
+    "MAY",
+    "JUNE",
+    "JULY",
+    "AUGUST",
+    "SEPTEMBER",
+    "OCTOBER",
+    "NOVEMBER",
+    "DECEMBER",
+]
+
+
 def manage_addEnvelope(
     self,
     title,
@@ -180,85 +205,19 @@ def manage_addEnvelope(
         actor = REQUEST.AUTHENTICATED_USER.getUserName()
     locks = self.active_locks()
     if locks:
-        return error_response(
-            ValueError,
-            "Cannot create envelopes for obligations that are closed to"
-            " reporting: {}".format(
-                ", ".join(
-                    "{} ({})".format(uri, record["target_url"])
-                    if record.get("target_url")
-                    else uri
-                    for uri, record in locks.items()
-                )
-            ),
-            REQUEST,
-        )
+        return error_response(ValueError, _closed_obligations_message(locks), REQUEST)
     # finds the (a !) process suited for this envelope
     l_err_code, l_result = getattr(self, WORKFLOW_ENGINE_ID).findProcess(
         self.get_dataflow_uris(), self.country
     )
-    if l_err_code == 0:
-        process = self.unrestrictedTraverse(l_result, None)
-    else:
+    if l_err_code != 0:
         return error_response(l_result[0], l_result[1], REQUEST)
+    process = self.unrestrictedTraverse(l_result, None)
 
-    if valid_year(year):
-        year = int(year)
-    else:
-        year = ""
-    if valid_year(endyear):
-        endyear = int(endyear)
-    else:
-        endyear = ""
-    if not year and endyear:
-        year = endyear
-    now = DateTime()
-    preliminary_obl = False
-
-    engine = getattr(self, ENGINE_ID)
-    for uri in self.get_dataflow_uris():
-        if uri in engine.preliminary_obligations:
-            preliminary_obl = True
-
-    if year and year > now.year() and not preliminary_obl:
-        if REQUEST is not None and "manage_addEnvelopeForm" in REQUEST.environ.get(
-            "HTTP_REFERER"
-        ):
-            error_msg = "You cannot submit a report which relates to a future\
-                         year. Please fill in the correct year!"
-            return self.manage_addEnvelopeForm(error=error_msg)
-        else:
-            return error_response(
-                ValueError,
-                "Cannot create envelope which relates to a future year",
-                REQUEST,
-            )
-
-    year_parts = [
-        "WHOLE_YEAR",
-        "FIRST_HALF",
-        "SECOND_HALF",
-        "FIRST_QUARTER",
-        "SECOND_QUARTER",
-        "THIRD_QUARTER",
-        "FOURTH_QUARTER",
-    ]
-    months = [
-        "JANUARY",
-        "FEBRUARY",
-        "MARCH",
-        "APRIL",
-        "MAY",
-        "JUNE",
-        "JULY",
-        "AUGUST",
-        "SEPTEMBER",
-        "OCTOBER",
-        "NOVEMBER",
-        "DECEMBER",
-    ]
-
-    if partofyear and partofyear not in (year_parts + months):
+    year, endyear = _envelope_years(year, endyear)
+    if _is_future_year(self, year):
+        return _future_year_response(self, REQUEST)
+    if partofyear and partofyear not in (YEAR_PARTS + MONTHS):
         return error_response(InvalidPartOfYear, "Invalid Part of Year", REQUEST)
 
     dataflow_uris = self.get_dataflow_uris()
@@ -283,39 +242,96 @@ def manage_addEnvelope(
         l_data = l_envelope.manage_copyObjects(l_envelope.objectIds(DOCUMENT_META_TYPE))
         ob.manage_pasteObjects(l_data)
     ob.startInstance(REQUEST)  # Start the instance
-    if REQUEST is not None:
-        if REQUEST.environ.get("HTTP_ACCEPT") == CONTENT_TYPE_JSON:
-            REQUEST.RESPONSE.setHeader("Content-Type", CONTENT_TYPE_JSON)
-            REQUEST.RESPONSE.setStatus(201)
-            obls = [obl.split(DF_URL_PREFIX)[-1] for obl in ob.dataflow_uris]
-            env = {
-                "url": ob.absolute_url(),
-                "title": ob.title,
-                "description": ob.descr,
-                "countryCode": self.getCountryCode(ob.country),
-                "isReleased": ob.released,
-                "reportingDate": ob.reportingdate.HTML4(),
-                "modifiedDate": ob.bobobase_modification_time().HTML4(),
-                "obligations": obls,
-                "periodStartYear": ob.year,
-                "periodEndYear": ob.endyear,
-                "periodDescription": REPORTING_PERIOD_DESCRIPTION.get(ob.partofyear),
-            }
-            if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR:
-                metadata = ob.get_export_data()
-                c_id = metadata.get("company_id")
-                c_name = metadata.get("company")
-                if c_id and c_name:
-                    env["companyId"] = c_id
-                    env["companyName"] = c_name
-            data = {
-                "envelopes": [env],
-                "errors": [],
-            }
-            return json.dumps(data, indent=4)
-        return REQUEST.RESPONSE.redirect(self.absolute_url())
-    else:
+    if REQUEST is None:
         return ob.absolute_url()
+    if REQUEST.environ.get("HTTP_ACCEPT") == CONTENT_TYPE_JSON:
+        REQUEST.RESPONSE.setHeader("Content-Type", CONTENT_TYPE_JSON)
+        REQUEST.RESPONSE.setStatus(201)
+        data = {
+            "envelopes": [_added_envelope_data(self, ob)],
+            "errors": [],
+        }
+        return json.dumps(data, indent=4)
+    return REQUEST.RESPONSE.redirect(self.absolute_url())
+
+
+def _closed_obligations_message(locks):
+    """Why no envelope can be added for the obligations closed to
+    reporting."""
+    return (
+        "Cannot create envelopes for obligations that are closed to reporting: {}"
+    ).format(
+        ", ".join(
+            "{} ({})".format(uri, record["target_url"])
+            if record.get("target_url")
+            else uri
+            for uri, record in locks.items()
+        )
+    )
+
+
+def _envelope_years(year, endyear):
+    """The start and end years of a new envelope, as numbers or "" when
+    they are not valid years; the end year stands for a missing start."""
+    year = int(year) if valid_year(year) else ""
+    endyear = int(endyear) if valid_year(endyear) else ""
+    if not year and endyear:
+        year = endyear
+    return year, endyear
+
+
+def _is_future_year(collection, year):
+    """Whether ``year`` is a future year that the collection's obligations
+    do not allow (only preliminary obligations do)."""
+    engine = getattr(collection, ENGINE_ID)
+    preliminary_obl = any(
+        uri in engine.preliminary_obligations for uri in collection.get_dataflow_uris()
+    )
+    return bool(year and year > DateTime().year() and not preliminary_obl)
+
+
+def _future_year_response(collection, REQUEST):
+    """The refusal of an envelope for a future year: the add form says why,
+    other callers get an error."""
+    if REQUEST is not None and "manage_addEnvelopeForm" in REQUEST.environ.get(
+        "HTTP_REFERER"
+    ):
+        error_msg = (
+            "You cannot submit a report which relates to a future                         "
+            "year. Please fill in the correct year!"
+        )
+        return collection.manage_addEnvelopeForm(error=error_msg)
+    return error_response(
+        ValueError,
+        "Cannot create envelope which relates to a future year",
+        REQUEST,
+    )
+
+
+def _added_envelope_data(collection, ob):
+    """The JSON record of an envelope just added."""
+    obls = [obl.split(DF_URL_PREFIX)[-1] for obl in ob.dataflow_uris]
+    env = {
+        "url": ob.absolute_url(),
+        "title": ob.title,
+        "description": ob.descr,
+        "countryCode": collection.getCountryCode(ob.country),
+        "isReleased": ob.released,
+        "reportingDate": ob.reportingdate.HTML4(),
+        "modifiedDate": ob.bobobase_modification_time().HTML4(),
+        "obligations": obls,
+        "periodStartYear": ob.year,
+        "periodEndYear": ob.endyear,
+        "periodDescription": REPORTING_PERIOD_DESCRIPTION.get(ob.partofyear),
+    }
+    if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR:
+        metadata = ob.get_export_data()
+        c_id = metadata.get("company_id")
+        c_name = metadata.get("company")
+        if c_id and c_name:
+            env["companyId"] = c_id
+            env["companyName"] = c_name
+    return env
 
 
 def valid_year(year_str):

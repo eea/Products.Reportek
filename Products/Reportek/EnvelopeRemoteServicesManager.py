@@ -243,54 +243,23 @@ class EnvelopeRemoteServicesManager:
         if not l_qa_app:
             if return_inline:
                 return "System error."
-            REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
-            REQUEST.SESSION.set("note_title", "Error")
-            REQUEST.SESSION.set("note_text", "The operation could not be completed.")
-            REQUEST.RESPONSE.redirect("note")
+            self._show_note(REQUEST, "Error", "The operation could not be completed.")
             return
         try:
             l_file_id, l_tmp = qa.run_qa_script(self, p_file_url, p_script_id)
             if not l_tmp:
-                REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
-                REQUEST.SESSION.set("note_title", "Error")
-                REQUEST.SESSION.set(
-                    "note_text",
+                self._show_note(
+                    REQUEST,
+                    "Error",
                     """QA Service returned an empty result running """
                     """script_id: {}, for file: {}.""".format(
                         html.escape(p_script_id), html.escape(p_file_url)
                     ),
                 )
-                REQUEST.RESPONSE.redirect("note")
+            elif return_inline:
+                return self._inline_qa_output(REQUEST, l_tmp)
             else:
-                if return_inline:
-                    if self._is_published(REQUEST, "runQAScript"):
-                        # the output, on a page of its own
-                        content_type = l_tmp[0] or CONTENT_TYPE_HTML
-                        REQUEST.RESPONSE.setHeader("Content-Type", content_type)
-                        RepUtils.set_file_security_headers(
-                            REQUEST.RESPONSE, content_type
-                        )
-                    return l_tmp[1].data
-                REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
-                if l_file_id != "xml":
-                    REQUEST.SESSION.set(
-                        "note_title", "QA result for file %s" % l_file_id
-                    )
-                else:
-                    REQUEST.SESSION.set("note_title", "QA result for envelope")
-                REQUEST.SESSION.set(
-                    "note_tip",
-                    """This page is only temporary. The page URL address """
-                    """can not be used as a reference to the result. <br />"""
-                    """<br />Please use the "<em>File >> Save As</em>" """
-                    """option within your browser to save the """
-                    """validation results.""",
-                )
-                REQUEST.SESSION.set(
-                    "note_text",
-                    self._qa_result_frame(REQUEST, l_tmp[0], l_tmp[1].data),
-                )
-                REQUEST.RESPONSE.redirect("note")
+                self._show_qa_result(REQUEST, l_file_id, l_tmp)
         except Unauthorized:
             raise
         except Exception as err:
@@ -301,14 +270,49 @@ class EnvelopeRemoteServicesManager:
                     """of the following error: %s""" % l_err
                 )
                 return msg
-            REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
-            REQUEST.SESSION.set("note_title", "Error")
-            REQUEST.SESSION.set(
-                "note_text",
+            self._show_note(
+                REQUEST,
+                "Error",
                 """The operation could not be completed because of """
                 """the following error: %s""" % l_err,
             )
-            REQUEST.RESPONSE.redirect("note")
+
+    def _show_qa_result(self, REQUEST, file_id, result):
+        """Show the output of a QA script on the temporary note page, in a
+        frame."""
+        if file_id != "xml":
+            title = "QA result for file %s" % file_id
+        else:
+            title = "QA result for envelope"
+        self._show_note(
+            REQUEST,
+            title,
+            self._qa_result_frame(REQUEST, result[0], result[1].data),
+            tip="""This page is only temporary. The page URL address """
+            """can not be used as a reference to the result. <br />"""
+            """<br />Please use the "<em>File >> Save As</em>" """
+            """option within your browser to save the """
+            """validation results.""",
+        )
+
+    def _inline_qa_output(self, REQUEST, result):
+        """The output of a QA script asked for inline; on a page of its own
+        when runQAScript is the published method."""
+        if self._is_published(REQUEST, "runQAScript"):
+            content_type = result[0] or CONTENT_TYPE_HTML
+            REQUEST.RESPONSE.setHeader("Content-Type", content_type)
+            RepUtils.set_file_security_headers(REQUEST.RESPONSE, content_type)
+        return result[1].data
+
+    @staticmethod
+    def _show_note(REQUEST, title, text, tip=None):
+        """Show ``text`` on the temporary note page."""
+        REQUEST.SESSION.set("note_content_type", CONTENT_TYPE_HTML)
+        REQUEST.SESSION.set("note_title", title)
+        if tip is not None:
+            REQUEST.SESSION.set("note_tip", tip)
+        REQUEST.SESSION.set("note_text", text)
+        REQUEST.RESPONSE.redirect("note")
 
     security.declareProtected("View", "runQAScripts")
 

@@ -71,24 +71,17 @@ class DataflowMappings(Folder):
         returned
         return - list of found schema objects
         """
-        res = []
         mapping = self.get_dataflow_mapping_records(
             dataflow_uris, web_form_only, catalog
         )
-        if catalog:
-            for brain in mapping:
-                for schema in brain.getObject().mapping["schemas"]:
-                    if not web_form_only or schema["has_webform"]:
-                        # yield schema # can't yield here if using dtml;
-                        # it doesn't know how to iterate
-                        res.append(schema)
-        else:
-            for rec in mapping:
-                for schema in rec.mapping["schemas"]:
-                    if not web_form_only or schema["has_webform"]:
-                        res.append(schema)
-
-        return res
+        records = (brain.getObject() for brain in mapping) if catalog else mapping
+        # a list, not a generator: dtml does not know how to iterate one
+        return [
+            schema
+            for record in records
+            for schema in record.mapping["schemas"]
+            if not web_form_only or schema["has_webform"]
+        ]
 
     def getSchemasForDataflows(
         self, dataflow_uris=None, web_form_only=False, catalog=True

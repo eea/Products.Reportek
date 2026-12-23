@@ -173,6 +173,22 @@ V3_RETRY_STATUSES = (
 V3_ABORT_STATUSES = ("DELETED", "ABORTED", "FME_FAILURE", "JOB_FAILURE")
 
 
+def _unconverted_shapefile(paths, env):
+    """The last uploaded shapefile (or zip) that has no GML in the envelope
+    yet, or None."""
+    gmls = [
+        fid.split(".")[0]
+        for fid in env.objectIds(METATYPE_DOCUMENT)
+        if fid.endswith(".gml")
+    ]
+    for p in reversed(paths):
+        if p.endswith((".shp", ".zip")) and not [
+            x for x in gmls if p.split(".")[0] in x
+        ]:
+            return p
+    return None
+
+
 def _v3_job_state(response):
     """The (state, status) of a v3 job record."""
     fme_status = response.get("status")
@@ -1080,37 +1096,29 @@ class RemoteFMEConversionApplication(SimpleItem):
         """Return a list of uploaded files"""
         workitem = getattr(self, workitem_id)
         env = workitem.getMySelf()
-        upload_storage = getattr(workitem, self.app_name, {}).get("upload")
-        if single_file and upload_storage["paths"]:
-            if self.FMEFileTypes:
-                files = []
-                for f_ext in self.FMEFileTypes.splitlines():
-                    files.extend(
-                        [
-                            f
-                            for f in upload_storage["paths"]
-                            if f.lower().endswith("." + f_ext.lower())
-                        ]
-                    )
-                    if files:
-                        return files[-1]
-            zips = [f for f in upload_storage["paths"] if f.lower().endswith(".zip")]
-            convs = [f for f in upload_storage["paths"] if f.split(".")[0] in zips]
-            for z in zips:
-                if z not in convs:
-                    return z
-            return upload_storage["paths"][-1]
-        if shapefile and upload_storage["paths"]:
-            for p in reversed(upload_storage["paths"]):
-                if p.endswith((".shp", ".zip")):
-                    gmls = [
-                        fid.split(".")[0]
-                        for fid in env.objectIds(METATYPE_DOCUMENT)
-                        if fid.endswith(".gml")
-                    ]
-                    if not [x for x in gmls if p.split(".")[0] in x]:
-                        return p
-        return upload_storage["paths"]
+        paths = getattr(workitem, self.app_name, {}).get("upload")["paths"]
+        if single_file and paths:
+            return self._single_uploaded_file(paths)
+        if shapefile and paths:
+            found = _unconverted_shapefile(paths, env)
+            if found:
+                return found
+        return paths
+
+    def _single_uploaded_file(self, paths):
+        """The file to convert: the last one of the first of FMEFileTypes
+        that was uploaded, else the first zip, else the last file."""
+        files = []
+        for f_ext in (self.FMEFileTypes or "").splitlines():
+            files.extend(f for f in paths if f.lower().endswith("." + f_ext.lower()))
+            if files:
+                return files[-1]
+        zips = [f for f in paths if f.lower().endswith(".zip")]
+        convs = [f for f in paths if f.split(".")[0] in zips]
+        for z in zips:
+            if z not in convs:
+                return z
+        return paths[-1]
 
     def get_workspace_params(self, workitem_id):
         """Render the JSON template configured on the application"""

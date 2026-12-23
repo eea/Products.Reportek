@@ -9,6 +9,7 @@ from zExceptions import NotFound
 from Products.Reportek import qa
 from Products.Reportek.EnvelopeRemoteServicesManager import (
     QA_RESULT_KEY,
+    EnvelopeRemoteServicesManager,
 )
 from Products.Reportek.ReportekEngine import ReportekEngine
 from Products.Reportek.RepUtils import (
@@ -193,6 +194,80 @@ class QAResultFrameTest(QATestBase):
         body = self.run_script(return_inline=1)
         self.assertEqual(body, OUTPUT)
         self.assertEqual(self.request.RESPONSE.headers, {})
+
+    def test_without_a_qa_application(self):
+        with patch.object(qa, "get_qa_application", return_value=None):
+            self.assertIsNone(self.envelope.runQAScript("data.xml", "42", self.request))
+            self.assertEqual(self.session["note_title"], "Error")
+            self.assertEqual(self.request.RESPONSE.redirected, "note")
+            self.engine.qa_return_inline = True
+            self.assertEqual(
+                self.envelope.runQAScript(
+                    "data.xml", "42", self.request, return_inline=1
+                ),
+                "System error.",
+            )
+
+    def test_the_result_for_the_envelope_is_titled_so(self):
+        with patch.object(qa, "get_qa_application", return_value=Mock()), patch.object(
+            qa, "run_qa_script", return_value=("xml", ["text/html", qa.QAResult("ok")])
+        ):
+            self.envelope.runQAScript("xml", "42", self.request)
+        self.assertEqual(self.session["note_title"], "QA result for envelope")
+        self.assertIn("This page is only temporary", self.session["note_tip"])
+
+    def test_an_empty_result_is_an_error(self):
+        with patch.object(qa, "get_qa_application", return_value=Mock()), patch.object(
+            qa, "run_qa_script", return_value=("data.xml", [])
+        ):
+            self.envelope.runQAScript("data.xml", "<42>", self.request)
+        self.assertEqual(self.session["note_title"], "Error")
+        self.assertIn(
+            "empty result running script_id: &lt;42&gt;", self.session["note_text"]
+        )
+
+    def test_an_error_building_the_result_page_is_shown_as_one(self):
+        with patch.object(qa, "get_qa_application", return_value=Mock()), patch.object(
+            qa, "run_qa_script", return_value=("xml", ["text/html", qa.QAResult("ok")])
+        ), patch.object(
+            EnvelopeRemoteServicesManager,
+            "_qa_result_frame",
+            side_effect=ValueError("frame"),
+        ):
+            self.assertIsNone(self.envelope.runQAScript("xml", "42", self.request))
+        self.assertEqual(self.session["note_title"], "Error")
+        self.assertIn("error: frame", self.session["note_text"])
+        self.assertNotIn("note_tip", self.session)
+        self.assertEqual(self.request.RESPONSE.redirected, "note")
+
+    def failing(self, error, **kwargs):
+        with patch.object(qa, "get_qa_application", return_value=Mock()), patch.object(
+            qa, "run_qa_script", side_effect=error
+        ):
+            return self.envelope.runQAScript("data.xml", "42", self.request, **kwargs)
+
+    def test_an_error_is_shown_on_the_note_page(self):
+        self.assertIsNone(self.failing(ValueError("<b>boom</b>")))
+        self.assertEqual(self.session["note_title"], "Error")
+        self.assertIn("error: &lt;b&gt;boom&lt;/b&gt;", self.session["note_text"])
+        self.assertEqual(self.request.RESPONSE.redirected, "note")
+
+    def test_an_error_asked_for_inline_is_returned(self):
+        self.engine.qa_return_inline = True
+        body = self.failing(ValueError("<b>boom</b>"), return_inline=1)
+        self.assertEqual(
+            body,
+            "The operation could not be completed because of the following"
+            " error: &lt;b&gt;boom&lt;/b&gt;",
+        )
+        self.assertNotIn("note_title", self.session)
+
+    def test_a_user_who_cannot_view_the_file_is_refused(self):
+        from AccessControl import Unauthorized
+
+        with self.assertRaises(Unauthorized):
+            self.failing(Unauthorized("no"))
+        self.assertNotIn("note_title", self.session)
 
 
 class ReturnInlineSettingTest(WorkflowTestBase):
