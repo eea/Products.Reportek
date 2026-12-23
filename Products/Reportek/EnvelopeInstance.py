@@ -94,6 +94,8 @@ logger = logging.getLogger("Reportek")
 # request.other key: the published call that _requested_directly already
 # answered for, so that an inner call of the same method is not taken for it
 _DIRECT_CALL_KEY = "_reportek_direct_call"
+# the verdict of the workflow audit log for managers
+ALLOWED_MANAGER = "allowed (manager)"
 
 
 class EnvelopeInstance(CatalogAware, Folder, object):
@@ -695,7 +697,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         if "Manager" in roles or security_manager.checkPermission(
             manage_openflow, self
         ):
-            verdict = "allowed (manager)"
+            verdict = ALLOWED_MANAGER
         elif managers_only:
             verdict = "refused (managers only)"
         elif (
@@ -798,7 +800,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         if "Manager" in user.getRolesInContext(self) or (
             security_manager.checkPermission(manage_openflow, self)
         ):
-            verdict = "allowed (manager)"
+            verdict = ALLOWED_MANAGER
         elif refuse_released and getattr(self, "released", False):
             verdict = "refused (released)"
         elif any(w.actor in (name, "") for w in self.getActiveWorkitems()):
@@ -834,7 +836,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
         elif "Manager" in user.getRolesInContext(self) or (
             security_manager.checkPermission(manage_openflow, self)
         ):
-            verdict = "allowed (manager)"
+            verdict = ALLOWED_MANAGER
         else:
             verdict = "refused (not a QA service account)"
         refused = verdict.startswith("refused")

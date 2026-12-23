@@ -13,6 +13,10 @@ Changelog
 * refactor: callApplication of the remote QA applications, the envelopes
         API filter and the EU Login redirect each return in one place;
         add tests
+* refactor: the follow-up of the QA jobs is split into smaller steps;
+        repeated strings are constants
+* fix_broken_python_scripts: DRY_RUN=1 in the environment for a dry run
+        (was an edit of the script)
 
 102.5 - (2026-12-23)
 ---------------------------

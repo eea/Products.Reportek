@@ -266,94 +266,50 @@ class RemoteRestQaApplication(BaseRemoteApplication):
         """Runs the local scripts, gets the results of the jobs that are due,
         logs them and finishes the application when all jobs are done."""
         self.runAutomaticLocalApps(l_workitem)
-        # test if getResult should be called
-        l_files_success = {}
-        l_files_failed = {}
-        for l_jobID, l_job_details in list(l_wk_prop["getResult"].items()):
-            if l_job_details["code"] == 0 and l_job_details["next_run"].lessThanEqualTo(
-                DateTime()
-            ):
-                l_ret_step2 = self.__getResult4XQueryServiceJob(workitem_id, l_jobID)
-                l_fn = l_job_details["fileURL"].split("/")[-1]
-                if l_ret_step2[l_jobID]["code"] == 1:
-                    if l_fn in l_files_success:
-                        l_files_success[l_fn] += ", #%s" % l_jobID
-                    else:
-                        l_files_success[l_fn] = "#%s" % l_jobID
-                else:
-                    if l_fn in l_files_failed:
-                        l_files_failed[l_fn] += ", #%s" % l_jobID
-                    else:
-                        l_files_failed[l_fn] = "#%s" % l_jobID
-        # log the results from local QA
-        for filename, scripts in list(l_wk_prop["localQA"].items()):
-            success = []
-            fail = []
-            for script, status in list(scripts.items()):
-                if status == "done":
-                    success.append("#" + script)
-                else:
-                    fail.append("#" + script)
-            success = ", ".join(success)
-            fail = ", ".join(fail)
-            # if we have some stuff logged from above
-            if filename in l_files_success and success:
-                success = ", " + success
-            if filename in l_files_failed and fail:
-                fail = ", " + fail
-            if success:
-                l_files_success[filename] = l_files_success.get(filename, "") + success
-            if fail:
-                l_files_failed[filename] = l_files_failed.get(filename, "") + fail
-
-        # write to log the list of file that succeded
+        l_files_success, l_files_failed = self._get_due_results(
+            workitem_id, l_wk_prop["getResult"]
+        )
+        self._add_local_qa_results(
+            l_wk_prop["localQA"], l_files_success, l_files_failed
+        )
         if l_files_success:
-            l_filenames_jobs = ""
-            for x in list(l_files_success.keys()):
-                l_filenames_jobs += "<li>%s for file %s</li>" % (
-                    l_files_success[x],
-                    x,
-                )
             l_workitem.addEvent(
-                "%s job(s) completed: <ul>%s</ul>" % (self.app_name, l_filenames_jobs)
+                "%s job(s) completed: <ul>%s</ul>"
+                % (self.app_name, self._jobs_list(l_files_success))
             )
-        # Check if the application has done its job
-        l_complete = 1
-        l_failed = 0
-
-        # Retry if we have no getResult
-        if not l_wk_prop["getResult"]:
-            l_complete = 0
-
-        for l_jobID, l_job_details in list(l_wk_prop["getResult"].items()):
-            # result retrieved
-            if l_job_details["code"] == 1:
-                pass
-            # error of some kind
-            elif l_job_details["code"] == -2:
-                l_failed = 1
-            # needs to run again, do not complete
-            else:
-                l_complete = 0
-
+        l_complete, l_failed = self._jobs_state(l_wk_prop["getResult"])
         if l_complete:
-            # write to log the list of file that failed
             if l_files_failed:
-                l_filenames_jobs = ""
-                for x in list(l_files_failed.keys()):
-                    l_filenames_jobs += "<li>%s for file %s</li>" % (
-                        l_files_failed[x],
-                        x,
-                    )
                 l_workitem.addEvent(
                     "Giving up on %s job(s): <ul>%s</ul>"
-                    % (self.app_name, l_filenames_jobs)
+                    % (self.app_name, self._jobs_list(l_files_failed))
                 )
                 l_workitem.failure = True
             if REQUEST is not None:
                 REQUEST.set("RemoteApplicationSucceded", 1 - l_failed)
                 REQUEST.set("actor", "openflow_engine")
             self.__finishApplication(workitem_id, REQUEST)
+
+    def _get_due_results(self, workitem_id, jobs):
+        """Gets the results of the jobs that are due. Returns two dicts,
+        succeeded and failed, of {file name: "#job, #job"}."""
+        l_files_success = {}
+        l_files_failed = {}
+        for l_jobID, l_job_details in list(jobs.items()):
+            if l_job_details["code"] == 0 and l_job_details["next_run"].lessThanEqualTo(
+                DateTime()
+            ):
+                l_ret_step2 = self.__getResult4XQueryServiceJob(workitem_id, l_jobID)
+                l_fn = l_job_details["fileURL"].split("/")[-1]
+                if l_ret_step2[l_jobID]["code"] == 1:
+                    files = l_files_success
+                else:
+                    files = l_files_failed
+                if l_fn in files:
+                    files[l_fn] += ", #%s" % l_jobID
+                else:
+                    files[l_fn] = "#%s" % l_jobID
+        return l_files_success, l_files_failed
 
     def runAutomaticLocalApps(self, workitem):
         """Record the envelope's XML files in the workitem's localQA status.

@@ -173,6 +173,11 @@ def _strip_ticket(url):
     return urlunparse(parsed._replace(query=urlencode(query)))
 
 
+def _without_ticket(url, query):
+    """The URL with its query string, without the ticket parameter."""
+    return _strip_ticket("%s?%s" % (url, query) if query else url)
+
+
 def _is_page_navigation(request):
     """Whether a browser asks for a page to show: Sec-Fetch-Mode navigate,
     or, from a browser that does not send it, HTML accepted."""
@@ -1059,7 +1064,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             request = self.REQUEST
             url = request.get("ACTUAL_URL", request.get("URL", ""))
             query = request.get("QUERY_STRING", "")
-            service = _strip_ticket("%s?%s" % (url, query) if query else url)
+            service = _without_ticket(url, query)
         return service if raw else service
 
     def _markTicketRedirect(self, request, ticket):
@@ -1078,9 +1083,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         if not url:
             return
         query = request.get("QUERY_STRING", "")
-        request.set(
-            TICKET_REDIRECT, _strip_ticket("%s?%s" % (url, query) if query else url)
-        )
+        request.set(TICKET_REDIRECT, _without_ticket(url, query))
 
     def _loginMeetsMinimum(self, assertion):
         """Whether the login a session keeps is as strong as the minimum
@@ -1119,7 +1122,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         if "login" in name or "logout" in name or name == LEVEL_REQUIRED_PAGE:
             return
         query = request.get("QUERY_STRING", "")
-        came_from = urlparse(_strip_ticket("%s?%s" % (url, query) if query else url))
+        came_from = urlparse(_without_ticket(url, query))
         came_from = urlunparse(("", "", came_from.path or "/", "", came_from.query, ""))
         # a path of this site only (not //host, which browsers read as one)
         from Products.Reportek.RepUtils import safe_redirect_url

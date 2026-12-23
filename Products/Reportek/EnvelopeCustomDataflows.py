@@ -76,6 +76,8 @@ EXTENDED_ESRI_EXTENSIONS = ["shp", "shx", "dbf", "prj", "xml", "shp.xml"]
 OPTIONAL_ESRI_EXTENSIONS = ["xml", "shp.xml"]
 ESRI_EXTRAEXTENSIONS = [".shp", ".shx", ".dbf", ".prj", ".xml"]
 AUDIT_DATE_FORMAT = "%d %b %Y %H:%M"
+# where the messages of an upload send the user back to
+ENVELOPE_PAGE = "./index_html"
 
 
 def invoke_conversion_service(server_name, method_name, url):
@@ -1234,7 +1236,7 @@ class EnvelopeCustomDataflows(Toolz):
             if l_mess:
                 if REQUEST is not None:
                     return error_message(
-                        self, l_mess, action="./index_html", REQUEST=REQUEST
+                        self, l_mess, action=ENVELOPE_PAGE, REQUEST=REQUEST
                     )
                 else:
                     return 0
@@ -1248,7 +1250,7 @@ class EnvelopeCustomDataflows(Toolz):
                         """delivery to be correct and complete, a 'shp', """
                         """a 'shx', a 'prj', a 'dbf' and an XML file """
                         """should be present!""",
-                        action="./index_html",
+                        action=ENVELOPE_PAGE,
                         REQUEST=REQUEST,
                     )
                 else:
@@ -1258,7 +1260,7 @@ class EnvelopeCustomDataflows(Toolz):
             except zip_content.ZipUploadRefused as refused:
                 if REQUEST is not None:
                     return error_message(
-                        self, str(refused), action="./index_html", REQUEST=REQUEST
+                        self, str(refused), action=ENVELOPE_PAGE, REQUEST=REQUEST
                     )
                 return 0
             oids = []

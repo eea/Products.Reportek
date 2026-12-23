@@ -112,6 +112,8 @@ __doc__ = """
 """
 
 logger = logging.getLogger("Reportek")
+# the user name Zope gives the user who is not logged in
+ANONYMOUS_USER = "Anonymous User"
 
 BDR_ROLE_AUDITOR = "Auditor"
 BDR_CLIENT_ROLES = ("ClientFG", "ClientODS", "ClientCARS", "ClientHDV")
@@ -543,7 +545,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         """Which of a lock's messages the current user should be shown."""
         if getSecurityManager().checkPermission(view_management_screens, context):
             return "manager"
-        if getSecurityManager().getUser().getUserName() == "Anonymous User":
+        if getSecurityManager().getUser().getUserName() == ANONYMOUS_USER:
             return "anonymous"
         return "reporter"
 
@@ -1803,7 +1805,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         # get envelopes
         env_objs = [self.unrestrictedTraverse(env, None) for env in envelopes]
         security_manager = getSecurityManager()
-        with_history = security_manager.getUser().getUserName() != "Anonymous User"
+        with_history = security_manager.getUser().getUserName() != ANONYMOUS_USER
 
         # The zip is built in a file that is removed when it is closed, with
         # the documents added as they are read. The file is the body of the
@@ -2515,7 +2517,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         """
         if not user_id:
             user_id = self.REQUEST["AUTHENTICATED_USER"].getUserName()
-            if user_id == "Anonymous User":
+            if user_id == ANONYMOUS_USER:
                 return 0
         # TODO: cache results for a few minutes
         try:
@@ -2540,7 +2542,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         # a web request always has its user; outside of a request, or in one made
         # by a script, there may be none (REQUEST is then a string or has no user)
         user = request.get("AUTHENTICATED_USER") if hasattr(request, "get") else None
-        if user is not None and user.getUserName() == "Anonymous User":
+        if user is not None and user.getUserName() == ANONYMOUS_USER:
             raise Unauthorized("You must log in to do this")
 
     security.declareProtected("View", "subscribeToUNS")

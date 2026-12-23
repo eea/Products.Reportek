@@ -101,6 +101,12 @@ ALWAYS_BACKUP = 1
 UNDO_POLICY = BACKUP_ON_DELETE
 logger = logging.getLogger("Reportek")
 
+# the answers when a file is read from a zip document
+ZIP_UNREADABLE_LOG = "Cannot read the zip %s"
+NOT_A_ZIP = "The file is not a zip archive"
+NO_FILE_IN_ZIP = "There is no such file in the archive"
+DAMAGED_FILE_IN_ZIP = "The file in the archive is damaged"
+
 # The zip archives that are listed: by type, or by name for the types that are
 # used for anything (octet-stream)
 ZIP_CONTENT_TYPES = (
@@ -680,7 +686,7 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         try:
             archive, close = self._open_zip()
         except ZIP_READ_ERRORS:
-            logger.warning("Cannot read the zip %s", self.absolute_url(), exc_info=True)
+            logger.warning(ZIP_UNREADABLE_LOG, self.absolute_url(), exc_info=True)
             return []
         try:
             # by name, as the archive can have a name twice and a name opens the
@@ -743,15 +749,15 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         except ArchiveTooBig as e:
             raise BadRequest(str(e))
         except ZIP_READ_ERRORS:
-            logger.warning("Cannot read the zip %s", self.absolute_url(), exc_info=True)
-            raise NotFound("The file is not a zip archive")
+            logger.warning(ZIP_UNREADABLE_LOG, self.absolute_url(), exc_info=True)
+            raise NotFound(NOT_A_ZIP)
         try:
             try:
                 info = archive.getinfo(name)
             except KeyError:
-                raise NotFound("There is no such file in the archive")
+                raise NotFound(NO_FILE_IN_ZIP)
             if not _is_file(info):
-                raise NotFound("There is no such file in the archive")
+                raise NotFound(NO_FILE_IN_ZIP)
             if info.flag_bits & ZIP_ENCRYPTED_FLAG:
                 raise BadRequest("The file is encrypted")
             if info.file_size > ZIP_MEMBER_MAX_SIZE:
@@ -801,7 +807,7 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
                     self.absolute_url(),
                     exc_info=True,
                 )
-                raise BadRequest("The file in the archive is damaged")
+                raise BadRequest(DAMAGED_FILE_IN_ZIP)
             spool.seek(0)
         except BaseException:
             spool.close()
@@ -840,14 +846,14 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
             # one file is sent as it is, not in a zip archive of its own
             return self.zip_member(names[0], REQUEST, RESPONSE)
         if not self.is_zip():
-            raise NotFound("The file is not a zip archive")
+            raise NotFound(NOT_A_ZIP)
         try:
             archive, close = self._open_zip()
         except ArchiveTooBig as e:
             raise BadRequest(str(e))
         except ZIP_READ_ERRORS:
-            logger.warning("Cannot read the zip %s", self.absolute_url(), exc_info=True)
-            raise NotFound("The file is not a zip archive")
+            logger.warning(ZIP_UNREADABLE_LOG, self.absolute_url(), exc_info=True)
+            raise NotFound(NOT_A_ZIP)
         try:
             infos = self._chosen_infos(archive, names)
             spool = self._copy_chosen(archive, infos)
@@ -878,9 +884,9 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
             try:
                 info = archive.getinfo(name)
             except KeyError:
-                raise NotFound("There is no such file in the archive")
+                raise NotFound(NO_FILE_IN_ZIP)
             if not _is_file(info):
-                raise NotFound("There is no such file in the archive")
+                raise NotFound(NO_FILE_IN_ZIP)
             if info.flag_bits & ZIP_ENCRYPTED_FLAG:
                 raise BadRequest("A file is encrypted")
             if info.file_size > ZIP_MEMBER_MAX_SIZE:
@@ -978,17 +984,17 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         source.seek(info.header_offset)
         header = source.read(zipfile.sizeFileHeader)
         if len(header) != zipfile.sizeFileHeader:
-            raise BadRequest("The file in the archive is damaged")
+            raise BadRequest(DAMAGED_FILE_IN_ZIP)
         header = struct.unpack(zipfile.structFileHeader, header)
         if header[0] != zipfile.stringFileHeader:
-            raise BadRequest("The file in the archive is damaged")
+            raise BadRequest(DAMAGED_FILE_IN_ZIP)
         # the lengths of the name and of the extra data of the header of the file
         source.seek(header[10] + header[11], 1)
         left = info.compress_size
         while left:
             chunk = source.read(min(left, 131072))
             if not chunk:
-                raise BadRequest("The file in the archive is damaged")
+                raise BadRequest(DAMAGED_FILE_IN_ZIP)
             out.write(chunk)
             left -= len(chunk)
 

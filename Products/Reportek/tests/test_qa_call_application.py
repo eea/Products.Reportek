@@ -187,3 +187,67 @@ class FollowUpJobsTest(unittest.TestCase):
         app, wi, prop = self.make(cls, jobs)
         app._follow_up_jobs("wi", wi, prop, None)
         self.finish.assert_called_once_with("wi", None)
+
+    def check_two_jobs_for_one_file(self, cls):
+        jobs = {"7": self.job(0), "8": self.job(0)}
+        app, wi, prop = self.make(cls, jobs, {"a.xml": {}})
+        app._follow_up_jobs("wi", wi, prop, Mock())
+        self.assertEqual(
+            ["qa job(s) completed: <ul><li>#7, #8 for file a.xml</li></ul>"],
+            self.events,
+        )
+        self.assertTrue(self.finish.called)
+
+    def check_result_still_pending(self, cls):
+        jobs = {"7": self.job(0)}
+        app, wi, prop = self.make(cls, jobs, job_result=0)
+        request = Mock()
+        app._follow_up_jobs("wi", wi, prop, request)
+        self.assertEqual([], self.events)
+        self.assertFalse(request.set.called)
+        self.assertFalse(self.finish.called)
+        self.assertFalse(wi.failure)
+
+    def check_both_events_in_order(self, cls):
+        jobs = {"7": self.job(0)}
+        local = {"b.xml": {"s1": "failed", "s2": "done", "s3": "failed"}}
+        app, wi, prop = self.make(cls, jobs, local)
+        request = Mock()
+        app._follow_up_jobs("wi", wi, prop, request)
+        self.assertEqual(
+            [
+                (
+                    "qa job(s) completed: <ul><li>#7 for file a.xml</li>"
+                    "<li>#s2 for file b.xml</li></ul>"
+                ),
+                "Giving up on qa job(s): <ul><li>#s1, #s3 for file b.xml</li></ul>",
+            ],
+            self.events,
+        )
+        self.assertTrue(wi.failure)
+
+    def check_failed_job_and_script_on_one_file(self, cls):
+        jobs = {"7": self.job(0)}
+        app, wi, prop = self.make(cls, jobs, {"a.xml": {"s1": "failed"}}, -2)
+        app._follow_up_jobs("wi", wi, prop, Mock())
+        self.assertEqual(
+            ["Giving up on qa job(s): <ul><li>#7, #s1 for file a.xml</li></ul>"],
+            self.events,
+        )
+
+    def check_failed_before_with_nothing_to_log(self, cls):
+        # failed on an earlier run: the step finishes as failed, no new events
+        jobs = {"7": self.job(-2), "8": self.job(1)}
+        app, wi, prop = self.make(cls, jobs)
+        request = Mock()
+        app._follow_up_jobs("wi", wi, prop, request)
+        self.assertEqual([], self.events)
+        self.assertFalse(wi.failure)
+        request.set.assert_any_call("RemoteApplicationSucceded", 0)
+        self.finish.assert_called_once_with("wi", request)
+
+    def check_failed_and_pending_waits(self, cls):
+        jobs = {"7": self.job(-2), "8": self.job(0, due=False)}
+        app, wi, prop = self.make(cls, jobs)
+        app._follow_up_jobs("wi", wi, prop, Mock())
+        self.assertFalse(self.finish.called)
