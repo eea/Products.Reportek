@@ -440,9 +440,7 @@ class WorkflowNestedCallsTest(PublishedTestBase):
 
     def workitem(self, activity_id):
         [wi] = [
-            w
-            for w in self.env.objectValues("Workitem")
-            if w.activity_id == activity_id
+            w for w in self.env.objectValues("Workitem") if w.activity_id == activity_id
         ]
         return wi
 
