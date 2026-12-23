@@ -13,7 +13,7 @@ import pprint
 import re
 import json
 
-__all__ = ["update"]
+__all__ = ["report"]
 
 
 class RepDocStats(object):

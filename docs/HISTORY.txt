@@ -1,6 +1,19 @@
 Changelog
 =========
 
+102.6-dev0 - (unreleased)
+---------------------------
+* security: conversion output is sent with the headers of the stored
+        files; removed unused code (doc_conversion.js, TmpFile,
+        find_non_ascii.py); add tests
+* setup.py: python_requires >=3.12, the version it runs and is tested on
+* the FME upload form posts to manage_addFMEConvertibleFile (was
+        manage_addFMEConvFile, a name that only differed by case from the
+        form, manage_addfmeconvfile)
+* refactor: callApplication of the remote QA applications, the envelopes
+        API filter and the EU Login redirect each return in one place;
+        add tests
+
 102.5 - (2026-12-23)
 ---------------------------
 * bug fix: completing a step that moves the envelope on to a dummy or an

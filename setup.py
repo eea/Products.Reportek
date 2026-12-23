@@ -16,7 +16,7 @@ setup(
     author_email="eea-edw-c-team-alerts@googlegroups.com",
     url="https://github.com/eea/Products.Reportek",
     keywords="EEA Reportek Zope Reportnet CDR BDR environmental reporting",
-    python_requires=">=3.8",
+    python_requires=">=3.12",
     classifiers=[
         "Framework :: Zope :: 5",
         "Programming Language :: Python :: 3",

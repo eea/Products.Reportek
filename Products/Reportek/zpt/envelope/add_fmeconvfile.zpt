@@ -13,7 +13,7 @@
       required_schema python:(request.SESSION or {}).get('required_schema', []);
       disallow python:(request.SESSION or {}).get('disallow', '')">
 
-      <form action="manage_addFMEConvFile" method="post" enctype="multipart/form-data" name="form">
+      <form action="manage_addFMEConvertibleFile" method="post" enctype="multipart/form-data" name="form">
 
       <tal:block tal:repeat="item required_schema">
           <input type="hidden" name="required_schema:list" tal:attributes="value item" />

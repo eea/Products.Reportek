@@ -547,7 +547,8 @@ class OpenFlowEngine(Folder, Toolz):
                 content = app.read()
                 if isinstance(content, str):  # noqa: F821
                     content = content.encode("utf-8")
-                checksum = hashlib.md5(content).hexdigest()
+                # tells whether an application changed, not a security check
+                checksum = hashlib.md5(content, usedforsecurity=False).hexdigest()
             else:
                 # other types will be checked based on type only
                 checksum = ""

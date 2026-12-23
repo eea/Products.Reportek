@@ -183,6 +183,7 @@ class ConversionServiceTest(BaseUnitTest):
             datafile.write(b"test file")
 
         mock_resp = MagicMock()
+        mock_resp.headers = {}
         mock_resp.iter_content = Mock(return_value=["txtesrever"])
         mock_requests.configure_mock(**{"post.return_value": mock_resp})
         self.app.REQUEST = Mock(SESSION="")
@@ -211,6 +212,82 @@ class ConversionServiceTest(BaseUnitTest):
         self.assertFalse(self.app.REQUEST.RESPONSE.write.called)
         self.assertEqual(["txtesrever"], list(result))
         self.assertTrue(mock_resp.close.called)
+
+    @staticmethod
+    def _headers_set(response):
+        return {c.args[0]: c.args[1] for c in response.setHeader.call_args_list}
+
+    @patch.object(Converters, "_get_local_converters")
+    @patch("Products.Reportek.Converter.requests")
+    def test_run_conversion_http_headers(self, mock_requests, mock_local_converters):
+        """The output of a local converter is made from an uploaded file: it is
+        sent with the headers of the stored files, HTML only in a sandbox."""
+        from Products.Reportek.Document import Document
+        from Products.Reportek.RepUtils import ISOLATED_PAGE_POLICY
+
+        mock_local_converters.return_value = [
+            LocalHttpConverter(**CONVERTER_PARAMS()).__of__(self.app.Converters)
+        ]
+        self.app._setObject("testfile", Document("testfile", "", content_type="x/y"))
+        self.app.testfile._View_Permission = ("Anonymous",)
+        for content_type, policy in (
+            ("text/html; charset=utf-8", ISOLATED_PAGE_POLICY),
+            ("text/plain", None),
+        ):
+            with self.subTest(content_type=content_type):
+                response = self.app.REQUEST.RESPONSE
+                response.setHeader.reset_mock()
+                mock_requests.post.return_value = Mock(
+                    content="<p>x</p>", headers={"content-type": content_type}
+                )
+                self.app.Converters.run_conversion(
+                    self.app.testfile.absolute_url(),
+                    converter_id="http_rar2list",
+                    source="local",
+                )
+                headers = self._headers_set(response)
+                self.assertEqual(content_type, headers["Content-Type"])
+                self.assertEqual("nosniff", headers["X-Content-Type-Options"])
+                self.assertEqual(policy, headers.get("Content-Security-Policy"))
+
+    @patch("Products.Reportek.Converter.requests")
+    def test_remote_conversion_headers(self, mock_requests):
+        """The output of a remote converter too."""
+        from Products.Reportek.RepUtils import ISOLATED_PAGE_POLICY
+
+        for content_type, policy in (
+            ("text/html", ISOLATED_PAGE_POLICY),
+            ("text/plain", None),
+        ):
+            with self.subTest(content_type=content_type):
+                conv, file_obj, mock_resp, request = self._remote_convert(
+                    mock_requests, {"Content-Type": content_type}, [b"<p>x</p>"]
+                )
+                conv.convert(file_obj)
+                headers = self._headers_set(request.RESPONSE)
+                self.assertEqual("nosniff", headers["X-Content-Type-Options"])
+                self.assertEqual(policy, headers.get("Content-Security-Policy"))
+
+    @patch("Products.Reportek.Converter.requests")
+    def test_remote_conversion_security_headers_are_the_sites(self, mock_requests):
+        """The converter's own security headers are not passed on."""
+        from Products.Reportek.RepUtils import ISOLATED_PAGE_POLICY
+
+        conv, file_obj, mock_resp, request = self._remote_convert(
+            mock_requests,
+            {
+                "Content-Type": "text/html",
+                "Content-Security-Policy": "default-src *",
+                "x-content-type-options": "sniff",
+            },
+            [b"<p>x</p>"],
+        )
+        conv.convert(file_obj)
+        copied = {k.lower() for k in request.RESPONSE.headers}
+        self.assertNotIn("content-security-policy", copied)
+        self.assertNotIn("x-content-type-options", copied)
+        headers = self._headers_set(request.RESPONSE)
+        self.assertEqual(ISOLATED_PAGE_POLICY, headers["Content-Security-Policy"])
 
     def _remote_convert(self, mock_requests, headers, chunks, error=None):
         from requests.structures import CaseInsensitiveDict

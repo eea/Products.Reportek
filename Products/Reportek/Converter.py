@@ -243,10 +243,20 @@ class RemoteConverter(Converter):
                 # encoded anymore and it has not the length of the encoded one
                 headers["Content-Encoding"] = "none"
                 headers.pop("Content-Length", None)
-            # Zope and the server add their own
-            for header in ("Date", "Server"):
+            # Zope and the server add their own, and the security headers
+            # are the site's, set below
+            for header in (
+                "Date",
+                "Server",
+                "Content-Security-Policy",
+                "X-Content-Type-Options",
+            ):
                 headers.pop(header, None)
             self.REQUEST.RESPONSE.headers.update(headers)
+            # made from an uploaded file: shown like the stored files
+            RepUtils.set_file_security_headers(
+                self.REQUEST.RESPONSE, headers.get("Content-Type", "")
+            )
             # RESPONSE.write() does not stream under WSGI, the converted
             # file would be kept in memory until the request is done
             return RepUtils.StreamIterator(

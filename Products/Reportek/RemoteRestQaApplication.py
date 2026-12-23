@@ -239,16 +239,12 @@ class RemoteRestQaApplication(BaseRemoteApplication):
     def callApplication(self, workitem_id, REQUEST=None):
         """Called on regular basis"""
         l_workitem = getattr(self, workitem_id)
-        # dictionary of {xml_schema_location: [URL_file]}
         # get the property of the workitem which keeps all the instance data
         # for this operation
         l_wk_prop = getattr(l_workitem, self.app_name)
 
-        # test if analyze should be called
-        if l_wk_prop["analyze"]["code"] == 0:
-            self.__analyzeDocuments(workitem_id)
-        # see if it's any point to go on
-        elif l_wk_prop["analyze"]["code"] == -2 and self._local_scripts_done(
+        # no point to go on: the analysis failed and the local scripts are done
+        if l_wk_prop["analyze"]["code"] == -2 and self._local_scripts_done(
             l_wk_prop.get("localQA")
         ):
             l_workitem.failure = True
@@ -256,8 +252,19 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                 REQUEST.set("RemoteApplicationSucceded", 0)
                 REQUEST.set("actor", "openflow_engine")
             self.__finishApplication(workitem_id, REQUEST)
-            return 1
+        else:
+            # test if analyze should be called
+            if l_wk_prop["analyze"]["code"] == 0:
+                self.__analyzeDocuments(workitem_id)
+            self._follow_up_jobs(workitem_id, l_workitem, l_wk_prop, REQUEST)
+        # the body of triggerApplication's response
+        return 1
 
+    security.declarePrivate("_follow_up_jobs")
+
+    def _follow_up_jobs(self, workitem_id, l_workitem, l_wk_prop, REQUEST):
+        """Runs the local scripts, gets the results of the jobs that are due,
+        logs them and finishes the application when all jobs are done."""
         self.runAutomaticLocalApps(l_workitem)
         # test if getResult should be called
         l_files_success = {}
@@ -347,7 +354,6 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                 REQUEST.set("RemoteApplicationSucceded", 1 - l_failed)
                 REQUEST.set("actor", "openflow_engine")
             self.__finishApplication(workitem_id, REQUEST)
-        return 1
 
     def runAutomaticLocalApps(self, workitem):
         """Record the envelope's XML files in the workitem's localQA status.

@@ -1022,9 +1022,10 @@ class EnvelopeCustomDataflows(Toolz):
         else:
             return 0
 
-    security.declareProtected("Add Envelopes", "manage_addFMEConvFile")
+    # target of the manage_addfmeconvfile form
+    security.declareProtected("Add Envelopes", "manage_addFMEConvertibleFile")
 
-    def manage_addFMEConvFile(
+    def manage_addFMEConvertibleFile(
         self,
         file="",
         content_type="",

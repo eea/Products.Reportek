@@ -730,12 +730,13 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             # back from EU Login to this page (no service URL set), or no EU
             # Login: nothing to log in to
             response.redirect(came_from, lock=1)
-            return ""
-        response.setCookie(SSO_COOKIE, "ecas", path="/")
-        response.setCookie(COOKIE_AUTH_COOKIE, "", path="/", expires=EXPIRED)
-        response.setCookie(CAME_FROM_COOKIE, came_from, path="/")
-        ask_level = str(ask_level).strip().lower() in ("1", "true", "on")
-        response.redirect(self.getLoginRedirectURL(ask_level=ask_level), lock=1)
+        else:
+            response.setCookie(SSO_COOKIE, "ecas", path="/")
+            response.setCookie(COOKIE_AUTH_COOKIE, "", path="/", expires=EXPIRED)
+            response.setCookie(CAME_FROM_COOKIE, came_from, path="/")
+            ask_level = str(ask_level).strip().lower() in ("1", "true", "on")
+            response.redirect(self.getLoginRedirectURL(ask_level=ask_level), lock=1)
+        # the page is the redirect, the body is empty
         return ""
 
     security.declarePublic("logout")
