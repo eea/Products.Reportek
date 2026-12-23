@@ -66,7 +66,7 @@ from Products.Reportek.constants import (
 from Products.Reportek.events import LocalRolesChangedEvent
 from Products.Reportek.interfaces import ICollection
 from Products.Reportek.modification_date import set_reportek_modification_date
-from Products.Reportek.paginator import DiggPaginator, EmptyPage, InvalidPage
+from Products.Reportek.paginator import DiggPaginator, InvalidPage
 from Products.Reportek.rabbitmq import queue_msg
 from Products.Reportek.RepUtils import DFlowCatalogAware, getToolByName
 from Products.Reportek.permissions import (
