@@ -35,9 +35,9 @@ def update(app, outName="blob_compression.log"):
                 delattr(data_file, "fs_path")
                 transaction.commit()
 
-            old_FileContainer = not hasattr(data_file, "compressed")
+            old_file_container = not hasattr(data_file, "compressed")
             skipped_FileContainer = False
-            if old_FileContainer:
+            if old_file_container:
                 setattr(data_file, "compressed", False)
                 if ob.meta_type == METATYPE_DOCUMENT:
                     setattr(data_file, "_toCompress", "auto")
@@ -57,7 +57,7 @@ def update(app, outName="blob_compression.log"):
             # new type of object that was created with no compression
             # while solving #20539
             if (
-                not old_FileContainer
+                not old_file_container
                 and ob.meta_type == METATYPE_DOCUMENT
                 and data_file._toCompress == "no"
             ):
@@ -67,7 +67,7 @@ def update(app, outName="blob_compression.log"):
 
             # new type of objects that were set to deferred compression
             if (
-                not old_FileContainer
+                not old_file_container
                 and ob.meta_type == METATYPE_DOCUMENT
                 and data_file._toCompress == "deferred"
             ):
@@ -83,7 +83,7 @@ def update(app, outName="blob_compression.log"):
 
             # zip the report doc
             if (
-                old_FileContainer or skipped_FileContainer
+                old_file_container or skipped_FileContainer
             ) and data_file._shouldCompress():
                 path = data_file.get_fs_path()
                 file_handle = data_file.open("rb")

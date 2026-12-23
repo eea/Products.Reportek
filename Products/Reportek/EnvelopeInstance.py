@@ -60,7 +60,7 @@ from Products.Reportek.constants import (
 from Products.Reportek.exceptions import ApplicationException
 
 # Product specific imports
-from Products.Reportek.expression import exprNamespace
+from Products.Reportek.expression import expr_namespace
 from Products.Reportek.rabbitmq import queue_msg
 from Products.Reportek.RemoteRabbitMQQAApplication import (
     RemoteRabbitMQQAApplication,
@@ -1119,7 +1119,7 @@ class EnvelopeInstance(CatalogAware, Folder, object):
             elif split_mode == "xor":
                 for r in [c for c in transition_condition_list if c["condition"]]:
                     expr = Expression(r["condition"])
-                    ec = exprNamespace(
+                    ec = expr_namespace(
                         instance=self,
                         workitem=workitem,
                         process=process,

@@ -173,8 +173,8 @@ class DFMTestCase(BaseUnitTest):
             form=dict(update=True, dataflow_uris=newObligation, title=newTitle),
         )
         self.mappings.test.edit(request)
-        self.assertEqual(self.mappings.test.title, newTitle)
-        self.assertEqual(self.mappings.test.dataflow_uri, newObligation)
+        self.assertEqual(newTitle, self.mappings.test.title)
+        self.assertEqual(newObligation, self.mappings.test.dataflow_uri)
         self.assertTrue(self.mappings.test._edit.called)
 
     def test_multiple_records(self):

@@ -30,6 +30,8 @@ Changelog
         the Eionet site styles (www/static/eionet) are not analysed
 * sonarqube fixes in the tests (one call per assertRaises block, specific
         exceptions and assertions)
+* sonarqube fixes (naming, specific exceptions for registry and RabbitMQ
+        failures, assertion order in the tests)
 
 102.5 - (2026-12-23)
 ---------------------------

@@ -427,7 +427,9 @@ class FGASRegistryAPI(BaseRegistryAPI):
             raw=True,
         )
         if response is None:
-            raise Exception("API request failed: No response received from the server.")
+            raise RegistryUnavailable(
+                "API request failed: No response received from the server."
+            )
 
         response.raise_for_status()  # Raise HTTPError for bad responses
 
@@ -463,7 +465,9 @@ class FGASRegistryAPI(BaseRegistryAPI):
             raw=True,
         )
         if response is None:
-            raise Exception("API request failed: No response received from the server.")
+            raise RegistryUnavailable(
+                "API request failed: No response received from the server."
+            )
 
         try:
             response.raise_for_status()  # Raise HTTPError for bad responses

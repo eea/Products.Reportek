@@ -157,7 +157,7 @@ class MessagesDataManagerTest(unittest.TestCase):
         send.side_effect = OSError("down")
         self.dm.tpc_begin(self.txn)
         self.dm.add("q", "a")
-        with self.assertRaises(Exception) as raised:
+        with self.assertRaises(rabbitmq.RabbitMQUnavailable) as raised:
             self.dm.commit(self.txn)
         self.assertTrue(logger.exception.called)
         self.assertIn("Temporary network issue", str(raised.exception))

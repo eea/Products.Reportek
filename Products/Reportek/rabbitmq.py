@@ -18,6 +18,10 @@ ch.setFormatter(formatter)
 logger.addHandler(ch)
 
 
+class RabbitMQUnavailable(Exception):
+    """The queued messages could not be sent to RabbitMQ."""
+
+
 class RabbitMQConnector(object):
     """Minimal RabbitMQ connector using pika directly.
 
@@ -224,7 +228,7 @@ class MessagesDataManager(object):
                         logger.exception(
                             "RabbitMQ Connection exception: {}".format(str(e))
                         )
-                        raise Exception(
+                        raise RabbitMQUnavailable(
                             """Temporary network issue! Please
                              click the browser's back button and try again."""
                         )

@@ -1491,21 +1491,21 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                 obj = eBrain.getObject()
                 if getSecurityManager().checkPermission("View", obj):
                     files = []
-                    for fileObj in obj.objectValues(METATYPE_DOCUMENT):
+                    for file_obj in obj.objectValues(METATYPE_DOCUMENT):
                         files.append(
                             {
-                                "filename": fileObj.id,
-                                "title": str(fileObj.absolute_url_path()),
+                                "filename": file_obj.id,
+                                "title": str(file_obj.absolute_url_path()),
                                 "url": (
-                                    str(fileObj.absolute_url_path())
+                                    str(file_obj.absolute_url_path())
                                     + "/manage_document"
                                 ),
                             }
                         )
 
                     accepted = True
-                    for fileObj in obj.objectValues("Report Feedback"):
-                        if fileObj.title in (
+                    for file_obj in obj.objectValues("Report Feedback"):
+                        if file_obj.title in (
                             "Data delivery was not acceptable",
                             "Non-acceptance of F-gas report",
                         ):

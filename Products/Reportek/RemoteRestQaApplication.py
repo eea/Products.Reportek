@@ -295,20 +295,20 @@ class RemoteRestQaApplication(BaseRemoteApplication):
         succeeded and failed, of {file name: "#job, #job"}."""
         l_files_success = {}
         l_files_failed = {}
-        for l_jobID, l_job_details in list(jobs.items()):
+        for l_job_id, l_job_details in list(jobs.items()):
             if l_job_details["code"] == 0 and l_job_details["next_run"].lessThanEqualTo(
                 DateTime()
             ):
-                l_ret_step2 = self.__getResult4XQueryServiceJob(workitem_id, l_jobID)
+                l_ret_step2 = self.__getResult4XQueryServiceJob(workitem_id, l_job_id)
                 l_fn = l_job_details["fileURL"].split("/")[-1]
-                if l_ret_step2[l_jobID]["code"] == 1:
+                if l_ret_step2[l_job_id]["code"] == 1:
                     files = l_files_success
                 else:
                     files = l_files_failed
                 if l_fn in files:
-                    files[l_fn] += ", #%s" % l_jobID
+                    files[l_fn] += ", #%s" % l_job_id
                 else:
-                    files[l_fn] = "#%s" % l_jobID
+                    files[l_fn] = "#%s" % l_job_id
         return l_files_success, l_files_failed
 
     def runAutomaticLocalApps(self, workitem):
@@ -425,7 +425,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
             self.__manageAutomaticProperty(
                 p_workitem_id=p_workitem_id,
                 p_analyze={"code": 1},
-                p_getResult=l_getResult,
+                p_get_result=l_getResult,
             )
             # Write in the envelope's log which files were sent to be analyzed
             # and their QA jobs
@@ -546,7 +546,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                         }
                         self.__manageAutomaticProperty(
                             p_workitem_id=p_workitem_id,
-                            p_getResult=l_getResultDict,
+                            p_get_result=l_getResultDict,
                         )
                 else:
                     if l_file_id == "xml":
@@ -612,7 +612,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                         }
                         self.__manageAutomaticProperty(
                             p_workitem_id=p_workitem_id,
-                            p_getResult=l_getResultDict,
+                            p_get_result=l_getResultDict,
                         )
                     except ConflictError as err:
                         # we need to raise this so that it can be retried
@@ -635,7 +635,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
 
             # not ready
             elif code == "1":
-                l_nRetries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
+                l_retries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
                 retry = (
                     self.retryJobFrequency
                     if getattr(self, "retryJobFrequency", None)
@@ -644,11 +644,11 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                 next_run = DateTime(
                     int(l_wk_prop["getResult"][p_jobID]["next_run"]) + int(retry)
                 )
-                if l_nRetries > 0:
+                if l_retries > 0:
                     l_getResultDict = {
                         p_jobID: {
                             "code": 0,
-                            "retries_left": l_nRetries - 1,
+                            "retries_left": l_retries - 1,
                             "last_error": data["feedbackMessage"],
                             "next_run": next_run,
                             "debug": {
@@ -663,7 +663,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                     }
                     self.__manageAutomaticProperty(
                         p_workitem_id=p_workitem_id,
-                        p_getResult=l_getResultDict,
+                        p_get_result=l_getResultDict,
                     )
                 else:
                     l_workitem.addEvent(
@@ -691,7 +691,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                     }
                     self.__manageAutomaticProperty(
                         p_workitem_id=p_workitem_id,
-                        p_getResult=l_getResultDict,
+                        p_get_result=l_getResultDict,
                     )
             # error, do not retry
             else:
@@ -719,7 +719,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                     }
                 }
                 self.__manageAutomaticProperty(
-                    p_workitem_id=p_workitem_id, p_getResult=l_getResultDict
+                    p_workitem_id=p_workitem_id, p_get_result=l_getResultDict
                 )
 
         # # A client generated exception  - retry later
@@ -735,17 +735,17 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                 l_workitem.failure = True
                 l_getResultDict = {p_jobID: {"code": -2, "last_error": str(err)}}
                 self.__manageAutomaticProperty(
-                    p_workitem_id=p_workitem_id, p_getResult=l_getResultDict
+                    p_workitem_id=p_workitem_id, p_get_result=l_getResultDict
                 )
             else:
                 l_err = data.get("errorMessage", "")
-                l_nRetries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
+                l_retries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
                 retry = (
                     self.retryJobFrequency
                     if getattr(self, "retryJobFrequency", None)
                     else self.retryFrequency
                 )
-                if l_nRetries == 0:
+                if l_retries == 0:
                     l_workitem.addEvent(
                         "Error in the %s, job #%s for file %s: %s"
                         % (self.app_name, p_jobID, l_file_id, str(l_err))
@@ -754,7 +754,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                     l_getResultDict = {p_jobID: {"code": -2, "last_error": str(l_err)}}
                     self.__manageAutomaticProperty(
                         p_workitem_id=p_workitem_id,
-                        p_getResult=l_getResultDict,
+                        p_get_result=l_getResultDict,
                     )
                 else:
                     next_run = DateTime(
@@ -767,13 +767,13 @@ class RemoteRestQaApplication(BaseRemoteApplication):
                         p_jobID: {
                             "code": 0,
                             "last_error": err,
-                            "retries_left": l_nRetries - 1,
+                            "retries_left": l_retries - 1,
                             "next_run": next_run,
                         }
                     }
                     self.__manageAutomaticProperty(
                         p_workitem_id=p_workitem_id,
-                        p_getResult=l_getResultDict,
+                        p_get_result=l_getResultDict,
                     )
         # Fatal error - do not retry
         except Exception as err:
@@ -785,7 +785,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
             l_workitem.failure = True
             l_getResultDict = {p_jobID: {"code": -2, "last_error": str(err)}}
             self.__manageAutomaticProperty(
-                p_workitem_id=p_workitem_id, p_getResult=l_getResultDict
+                p_workitem_id=p_workitem_id, p_get_result=l_getResultDict
             )
 
         return l_getResultDict
@@ -808,7 +808,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
 
         l_wk_prop["getResult"] = {}
 
-    def __manageAutomaticProperty(self, p_workitem_id, p_analyze={}, p_getResult={}):
+    def __manageAutomaticProperty(self, p_workitem_id, p_analyze={}, p_get_result={}):
         """
         The instance data for the RemoteApplication is stored in the workitem
         as an additional property - app_name - contaning a dictionary like:
@@ -834,7 +834,7 @@ class RemoteRestQaApplication(BaseRemoteApplication):
         for l_key in list(p_analyze.keys()):
             l_qa["analyze"][l_key] = p_analyze[l_key]
 
-        for l_job, l_value in list(p_getResult.items()):
+        for l_job, l_value in list(p_get_result.items()):
             if l_job not in l_qa["getResult"]:
                 l_qa["getResult"][l_job] = {}
             l_qa["getResult"][l_job].update(l_value)

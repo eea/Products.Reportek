@@ -49,7 +49,7 @@ __all__ = ["update"]
 g_translatable_vars = ["feedback-not-acceptable"]
 
 
-def do_update(o, app, bySrc, safeMatchOnly=True):
+def do_update(o, app, by_src, safeMatchOnly=True):
     feedbacktext = o.feedbacktext
     try:
         feedbacktext = feedbacktext.decode("utf-8")
@@ -64,7 +64,7 @@ def do_update(o, app, bySrc, safeMatchOnly=True):
 
     lines = feedbacktext.split("\n")
     feedbacktext = "".join([ln.strip() for ln in lines])
-    for src, block in bySrc.items():
+    for src, block in by_src.items():
         # for the complicated, unsafe match, the regex looks like this,
         # but the initial text is being escaped, so a plain . is \.
         # r'<(?P<initial_open_tag>[^<>]+)>
@@ -160,8 +160,10 @@ def do_update(o, app, bySrc, safeMatchOnly=True):
 def update(app):
     po_filename = "default.pot"
     po_header = []
-    bySrc = {}
-    po_load(po_filename, poHeader=po_header, bySrc=bySrc, noPerifericQuotes=True)
+    by_src = {}
+    po_load(
+        po_filename, po_header_list=po_header, by_src=by_src, noPerifericQuotes=True
+    )
 
     for brain in app.Catalog(meta_type="Report Feedback"):
         o = brain.getObject()
@@ -171,7 +173,7 @@ def update(app):
             print("Updating feed:", o.id)
             trans = transaction.begin()
             try:
-                o.feedbacktext = do_update(o, app, bySrc, safeMatchOnly=False)
+                o.feedbacktext = do_update(o, app, by_src, safeMatchOnly=False)
                 trans.commit()
             except Exception:
                 trans.abort()

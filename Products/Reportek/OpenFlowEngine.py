@@ -825,14 +825,16 @@ class OpenFlowEngine(Folder, Toolz):
             msg_parts = [message, "Some of the following apps differ:"]
             for app in problem_apps:
                 if "sourceName" in app:
-                    additionalPathInfo = " (path on source was: %s)" % app["sourceName"]
+                    additional_path_info = (
+                        " (path on source was: %s)" % app["sourceName"]
+                    )
                 else:
-                    additionalPathInfo = ""
+                    additional_path_info = ""
                 msg = "App %s with path: %s is <b>%s</b>%s" % (
                     app["name"],
                     app["path"],
                     app["cmp_result"],
-                    additionalPathInfo,
+                    additional_path_info,
                 )
                 msg_parts.append(msg)
                 logger.warning(
@@ -842,7 +844,7 @@ class OpenFlowEngine(Folder, Toolz):
                         app["name"],
                         app["path"],
                         app["cmp_result"],
-                        additionalPathInfo,
+                        additional_path_info,
                     )
                 )
             msg_parts.append("")

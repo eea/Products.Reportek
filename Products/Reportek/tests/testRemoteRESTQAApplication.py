@@ -71,9 +71,9 @@ class RemoteApplicationFeedbackTest(BaseUnitTest):
         text = "smałl aut°mătic feedback"
         self.receive_feedback(text)
         [feedback] = self.envelope.objectValues()
-        self.assertEqual(feedback.objectValues(), [])
-        self.assertEqual(feedback.content_type, "application/x-mock")
-        self.assertEqual(feedback.feedbacktext, text)
+        self.assertEqual([], feedback.objectValues())
+        self.assertEqual("application/x-mock", feedback.content_type)
+        self.assertEqual(text, feedback.feedbacktext)
 
     def test_100k_char_feedback_creates_attachment_and_explanation(self):
         text = "large automatic feedback: " + ("[10 chąṛŝ]" * 10240)
@@ -84,10 +84,10 @@ class RemoteApplicationFeedbackTest(BaseUnitTest):
         with attach.data_file.open() as f:
             self.assertEqual(f.read().decode("utf-8"), text)
 
-        self.assertEqual(attach.data_file.content_type, "application/x-mock")
+        self.assertEqual("application/x-mock", attach.data_file.content_type)
 
         self.assertIn("see attachment", feedback.feedbacktext)
-        self.assertEqual(feedback.content_type, "text/html")
+        self.assertEqual("text/html", feedback.content_type)
 
     def test_feedback_for_file_with_space_chars(self):
         self.remoteapp.the_workitem = Mock(

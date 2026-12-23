@@ -26,10 +26,10 @@ if __name__ == "__main__":
 
     po_header_tr = []
     byMsgid_tr = {}
-    po_load(po_file_tr, poHeader=po_header_tr, byMsgid=byMsgid_tr)
+    po_load(po_file_tr, po_header_list=po_header_tr, by_msgid=byMsgid_tr)
     po_header_untr = []
     byMsgid_untr = {}
-    po_load(po_file_untr, poHeader=po_header_untr, byMsgid=byMsgid_untr)
+    po_load(po_file_untr, po_header_list=po_header_untr, by_msgid=byMsgid_untr)
 
     # add header to output file
     out_po.write("\n".join(po_header_untr))

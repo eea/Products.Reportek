@@ -431,9 +431,9 @@ class ConversionServiceTest(BaseUnitTest):
         notes = dict(c[0] for c in request.SESSION.set.call_args_list)
         message = notes["note_text"].split("error:<br /><br />", 1)[1]
         self.assertEqual(
-            message,
             "&lt;h1&gt;Error&lt;/h1&gt;<br />&lt;img src=&quot;x&quot; "
             "onerror=&quot;alert(1)&quot;&gt;",
+            message,
         )
 
     @patch("Products.Reportek.Converter.requests")
