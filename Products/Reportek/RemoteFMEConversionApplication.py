@@ -123,6 +123,70 @@ def manage_addRemoteFMEConversionApplication(
         return self.manage_main(self, REQUEST, update_menu=1)
 
 
+def _error(message):
+    """A configuration problem that breaks the conversions."""
+    return {"level": "error", "message": message}
+
+
+def _warning(message):
+    """A configuration problem that may break the conversions."""
+    return {"level": "warning", "message": message}
+
+
+def _render_workspace_template(template, sample):
+    """The workspace exec template rendered with the sample values, or the
+    problem that stops it from rendering: (rendered, None) or (None,
+    problem)."""
+    try:
+        return template.format(**sample), None
+    except KeyError as e:
+        name = e.args[0] if e.args else ""
+        hint = ""
+        if not str(name).isidentifier():
+            # the template read a piece of JSON as a variable
+            hint = (
+                " Literal braces must be doubled, as in {{ and }}, so that"
+                " the JSON braces are not read as variables."
+            )
+        return None, _error(
+            "FME Workspace exec parameters use the unknown"
+            " variable {!r}. Known ones: {}.{}".format(
+                name, ", ".join(sorted(sample)), hint
+            )
+        )
+    except (IndexError, ValueError) as e:
+        return None, _error(
+            "FME Workspace exec parameters cannot be rendered"
+            " ({}). Literal braces must be doubled, as in"
+            " {{ and }}.".format(e)
+        )
+
+
+V3_RETRY_STATUSES = (
+    "SUBMITTED",
+    "QUEUED",
+    "DELAYED",
+    "PAUSED",
+    "IN_PROCESS",
+    "PULLED",
+)
+V3_ABORT_STATUSES = ("DELETED", "ABORTED", "FME_FAILURE", "JOB_FAILURE")
+
+
+def _v3_job_state(response):
+    """The (state, status) of a v3 job record."""
+    fme_status = response.get("status")
+    if fme_status == "SUCCESS":
+        if (response.get("result") or {}).get("status") == "SUCCESS":
+            return "success", fme_status
+        return None, fme_status
+    if fme_status in V3_RETRY_STATUSES:
+        return "retry", fme_status
+    if fme_status in V3_ABORT_STATUSES:
+        return "abort", fme_status
+    return None, fme_status
+
+
 class RemoteFMEConversionApplication(SimpleItem):
     security = ClassSecurityInfo()
     SENSITIVE_ATTRIBUTES = ("FMEPassword", "FMEToken")
@@ -543,64 +607,80 @@ class RemoteFMEConversionApplication(SimpleItem):
 
     def validate_settings(self):
         """Return the configuration problems as {level, message} records"""
+        problems = self._server_problems() + self._version_problems()
+        if (self.FMEWorkspace or "") and not self.FMEWorkspace.lower().endswith(".fmw"):
+            problems.append(_warning("FME Workspace does not end in .fmw."))
+        problems.extend(self._upload_param_problems())
+        problems.extend(self.validate_workspace_params())
+        return problems
+
+    def _server_problems(self):
+        """The problems of the FME Server address and of the credentials."""
         problems = []
-
-        def err(message):
-            problems.append({"level": "error", "message": message})
-
-        def warn(message):
-            problems.append({"level": "warning", "message": message})
-
         if not (self.FMEServer or "").strip():
-            err("FME Server is empty.")
+            problems.append(_error("FME Server is empty."))
         elif not self.FMEServer.strip().lower().startswith(("http://", "https://")):
-            warn("FME Server does not start with http:// or https://.")
-
-        if not self.FMEToken and not (self.FMEUser and self.FMEPassword):
-            err(
-                "No FME token is stored and there is no username/password to"
-                " generate one with."
+            problems.append(
+                _warning("FME Server does not start with http:// or https://.")
             )
+        if not self.FMEToken and not (self.FMEUser and self.FMEPassword):
+            problems.append(
+                _error(
+                    "No FME token is stored and there is no username/password to"
+                    " generate one with."
+                )
+            )
+        return problems
 
-        if self.is_v4():
-            if not (self.FMEResourceConnection or "").strip():
-                err(
+    def _version_problems(self):
+        """The problems of the settings that the API version needs."""
+        problems = []
+        if not self.is_v4():
+            if not (self.FMEUploadEndpoint or "").strip():
+                problems.append(_error("FME Upload endpoint is empty."))
+            if not (self.FMETransformation or "").strip():
+                problems.append(_error("FME Transformation path is empty."))
+            return problems
+        if not (self.FMEResourceConnection or "").strip():
+            problems.append(
+                _error(
                     "FME Resource connection is empty: v4 uploads to a named"
                     " connection, e.g. FME_SHAREDRESOURCE_TEMP."
                 )
-            if not (self.FMERepository or "").strip():
-                err(
+            )
+        if not (self.FMERepository or "").strip():
+            problems.append(
+                _error(
                     "FME Repository is empty: v4 sends the repository in the"
                     " job payload instead of the url."
                 )
-            if "/" in (self.FMEWorkspace or ""):
-                warn(
+            )
+        if "/" in (self.FMEWorkspace or ""):
+            problems.append(
+                _warning(
                     "FME Workspace should be the bare workspace name in v4,"
                     " the repository is a separate setting."
                 )
-        else:
-            if not (self.FMEUploadEndpoint or "").strip():
-                err("FME Upload endpoint is empty.")
-            if not (self.FMETransformation or "").strip():
-                err("FME Transformation path is empty.")
-
-        if (self.FMEWorkspace or "") and not self.FMEWorkspace.lower().endswith(".fmw"):
-            warn("FME Workspace does not end in .fmw.")
-
-        if self.is_v4():
-            unknown = [
-                k for k in self.get_upload_params() if k not in ("path", "overwrite")
-            ]
-            if unknown:
-                warn(
-                    "FME Upload Parameters {} mean nothing to the v4 upload"
-                    " endpoint, which only takes path and overwrite.".format(
-                        ", ".join(sorted(unknown))
-                    )
-                )
-
-        problems.extend(self.validate_workspace_params())
+            )
         return problems
+
+    def _upload_param_problems(self):
+        """The upload parameters the v4 upload endpoint does not take."""
+        if not self.is_v4():
+            return []
+        unknown = [
+            k for k in self.get_upload_params() if k not in ("path", "overwrite")
+        ]
+        if not unknown:
+            return []
+        return [
+            _warning(
+                "FME Upload Parameters {} mean nothing to the v4 upload"
+                " endpoint, which only takes path and overwrite.".format(
+                    ", ".join(sorted(unknown))
+                )
+            )
+        ]
 
     def validate_workspace_params(self):
         """Render the workspace exec template and check its shape"""
@@ -614,94 +694,52 @@ class RemoteFMEConversionApplication(SimpleItem):
             "FMEUPLOADDIR": self.FMEUploadDir or "upload-dir",
             "GET_ENV_OBLIGATION": "780",
         }
-        try:
-            rendered = template.format(**sample)
-        except KeyError as e:
-            name = e.args[0] if e.args else ""
-            hint = ""
-            if not str(name).isidentifier():
-                # the template read a piece of JSON as a variable
-                hint = (
-                    " Literal braces must be doubled, as in {{ and }}, so that"
-                    " the JSON braces are not read as variables."
-                )
-            return [
-                {
-                    "level": "error",
-                    "message": (
-                        "FME Workspace exec parameters use the unknown"
-                        " variable {!r}. Known ones: {}.{}".format(
-                            name, ", ".join(sorted(sample)), hint
-                        )
-                    ),
-                }
-            ]
-        except (IndexError, ValueError) as e:
-            return [
-                {
-                    "level": "error",
-                    "message": (
-                        "FME Workspace exec parameters cannot be rendered"
-                        " ({}). Literal braces must be doubled, as in"
-                        " {{ and }}.".format(e)
-                    ),
-                }
-            ]
+        rendered, problem = _render_workspace_template(template, sample)
+        if problem:
+            return [problem]
         try:
             payload = json.loads(rendered.replace("'", '"'))
         except ValueError as e:
             return [
-                {
-                    "level": "error",
-                    "message": (
-                        "FME Workspace exec parameters are not valid JSON once"
-                        " rendered ({}). A trailing comma before a closing"
-                        " brace is the usual cause.".format(e)
-                    ),
-                }
+                _error(
+                    "FME Workspace exec parameters are not valid JSON once"
+                    " rendered ({}). A trailing comma before a closing"
+                    " brace is the usual cause.".format(e)
+                )
             ]
         if not isinstance(payload, dict):
-            return [
-                {
-                    "level": "error",
-                    "message": "FME Workspace exec parameters must be a JSON object.",
-                }
-            ]
+            return [_error("FME Workspace exec parameters must be a JSON object.")]
+        return self._payload_problems(payload)
 
+    def _payload_problems(self, payload):
+        """The problems of the shape of the rendered exec parameters for the
+        API version."""
         problems = []
         published = payload.get("publishedParameters")
-        if self.is_v4():
-            if isinstance(published, list):
+        if not self.is_v4():
+            if isinstance(published, dict):
                 problems.append(
-                    {
-                        "level": "error",
-                        "message": (
-                            "publishedParameters is a list of name/value pairs;"
-                            " v4 expects an object, e.g."
-                            ' {"inputfile": "{GET_FILE}"}.'
-                        ),
-                    }
-                )
-            if "TMDirectives" in payload:
-                problems.append(
-                    {
-                        "level": "warning",
-                        "message": (
-                            "TMDirectives does not exist in v4: its tag is now"
-                            " the top level queue, rtc and description are"
-                            " gone."
-                        ),
-                    }
-                )
-        elif isinstance(published, dict):
-            problems.append(
-                {
-                    "level": "error",
-                    "message": (
+                    _error(
                         "publishedParameters is an object; v3 expects a list of"
                         " name/value pairs."
-                    ),
-                }
+                    )
+                )
+            return problems
+        if isinstance(published, list):
+            problems.append(
+                _error(
+                    "publishedParameters is a list of name/value pairs;"
+                    " v4 expects an object, e.g."
+                    ' {"inputfile": "{GET_FILE}"}.'
+                )
+            )
+        if "TMDirectives" in payload:
+            problems.append(
+                _warning(
+                    "TMDirectives does not exist in v4: its tag is now"
+                    " the top level queue, rtc and description are"
+                    " gone."
+                )
             )
         return problems
 
@@ -1191,57 +1229,40 @@ class RemoteFMEConversionApplication(SimpleItem):
         `state` is one of "success", "retry", "abort" or None, the latter
         meaning the job is left untouched and polled again on the next run.
         """
-        if self.is_v4():
-            # https://<fme_service>/fmeapiv4/jobs/<job_id>
-            # The job record is readable in any state (queued, running or
-            # completed); /jobs/<job_id>/result only covers a finished job.
-            url = "/".join([self.get_api_root(), "jobs", str(job_id)])
-        else:
-            # https://<fme_service>/fmerest/v3/transformations/jobs/id/<job_id>
-            url = "/".join([self.FMEServer, self.V3_JOB_ENDPOINT, str(job_id)])
         res = requests.get(
-            url,
+            self._job_url(job_id),
             headers=self.get_headers(workitem_id),
             timeout=self.get_request_timeout(),
         )
         if res.status_code != 200:
             return "retry", "HTTP {}".format(res.status_code)
         response = res.json()
-        fme_status = response.get("status")
         if self.is_v4():
-            # v4 statuses: queued, running, success, failure, cancelled
-            if fme_status == "success":
-                return "success", fme_status
-            if fme_status in self.V4_ABORT_STATUSES:
-                message = response.get("statusMessage")
-                if message:
-                    fme_status = "{}: {}".format(fme_status, message)
-                return "abort", fme_status
-            return "retry", fme_status
+            return self._v4_job_state(response)
+        return _v3_job_state(response)
 
-        retry = [
-            "SUBMITTED",
-            "QUEUED",
-            "DELAYED",
-            "PAUSED",
-            "IN_PROCESS",
-            "PULLED",
-        ]
-        abort = [
-            "DELETED",
-            "ABORTED",
-            "FME_FAILURE",
-            "JOB_FAILURE",
-        ]
-        if fme_status == "SUCCESS":
-            if (response.get("result") or {}).get("status") == "SUCCESS":
-                return "success", fme_status
-            return None, fme_status
-        if fme_status in retry:
-            return "retry", fme_status
-        if fme_status in abort:
+    def _job_url(self, job_id):
+        """The address of the record of the job."""
+        if self.is_v4():
+            # https://<fme_service>/fmeapiv4/jobs/<job_id>
+            # The job record is readable in any state (queued, running or
+            # completed); /jobs/<job_id>/result only covers a finished job.
+            return "/".join([self.get_api_root(), "jobs", str(job_id)])
+        # https://<fme_service>/fmerest/v3/transformations/jobs/id/<job_id>
+        return "/".join([self.FMEServer, self.V3_JOB_ENDPOINT, str(job_id)])
+
+    def _v4_job_state(self, response):
+        """The (state, status) of a v4 job record."""
+        # v4 statuses: queued, running, success, failure, cancelled
+        fme_status = response.get("status")
+        if fme_status == "success":
+            return "success", fme_status
+        if fme_status in self.V4_ABORT_STATUSES:
+            message = response.get("statusMessage")
+            if message:
+                fme_status = "{}: {}".format(fme_status, message)
             return "abort", fme_status
-        return None, fme_status
+        return "retry", fme_status
 
     def handle_job_success(self, workitem_id, job_id, inputfile=None):
         """Download the results of a finished job and post the feedback"""

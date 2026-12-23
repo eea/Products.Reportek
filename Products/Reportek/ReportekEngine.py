@@ -295,6 +295,15 @@ def _zip_document(outzd, name, doc):
                 zip_entry.write(chunk)
 
 
+def _picked_uris(form):
+    """The obligations picked in a lock form."""
+    return [
+        uri.strip()
+        for uri in RepUtils.utConvertToList(form.get("dataflow_uris", []))
+        if uri and uri.strip()
+    ]
+
+
 def _drop_empty_values(kwargs):
     """Remove the search parameters that are None or an empty string."""
     for key in [key for key, value in kwargs.items() if value in [None, ""]]:
@@ -2338,14 +2347,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         edit_uri instead of the picker, and there is only ever one.
         """
         editing = (form.get("edit_uri") or "").strip()
-        if editing:
-            uris = [editing]
-        else:
-            uris = [
-                uri.strip()
-                for uri in RepUtils.utConvertToList(form.get("dataflow_uris", []))
-                if uri and uri.strip()
-            ]
+        uris = [editing] if editing else _picked_uris(form)
         if not uris:
             return "Please select at least one obligation."
         fields = {
@@ -2360,41 +2362,56 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             ],
         }
         if kind == "migrated":
-            target_url = form.get("target_url", "").strip()
-            if target_url and not self.safe_target_url(target_url):
-                return "The platform address has to start with http:// or https://."
-            fields["target_url"] = target_url
+            refused = self._migrated_lock_fields(form, fields)
         else:
-            try:
-                fields["open_from"] = self._parse_lock_date(form.get("open_from"))
-                fields["open_until"] = self._parse_lock_date(form.get("open_until"))
-            except ValueError as err:
-                return str(err)
-            if not fields["open_from"] and not fields["open_until"]:
-                return (
-                    "A reporting window needs at least one date. To close an"
-                    " obligation for good, flag it as migrated instead."
-                )
-            if fields["open_from"] and fields["open_until"]:
-                if fields["open_from"] > fields["open_until"]:
-                    return "The window has to open before it closes."
-            fields["strength"] = "soft" if form.get("strength") == "soft" else "hard"
-            fields["year_basis"] = (
-                "reportingdate"
-                if form.get("year_basis") == "reportingdate"
-                else "years"
-            )
-            try:
-                fields["reporting_year"] = int(form.get("reporting_year") or 0) or None
-            except ValueError:
-                return "The reporting year has to be a number."
-            if fields["strength"] == "soft" and not fields["reporting_year"]:
-                return "A soft lock needs the reporting year it lets through."
+            refused = self._window_lock_fields(form, fields)
+        if refused is not None:
+            return refused
         for uri in uris:
             self.set_lock(uri, **fields)
         if editing:
             return "Lock updated."
         return "Locked {} obligation(s).".format(len(uris))
+
+    def _migrated_lock_fields(self, form, fields):
+        """Add the platform address of a migrated lock to ``fields``; return
+        why the form is refused, if it is."""
+        target_url = form.get("target_url", "").strip()
+        if target_url and not self.safe_target_url(target_url):
+            return "The platform address has to start with http:// or https://."
+        fields["target_url"] = target_url
+        return None
+
+    def _window_lock_fields(self, form, fields):
+        """Add the window, strength and reporting year of a seasonal lock to
+        ``fields``; return why the form is refused, if it is."""
+        try:
+            fields["open_from"] = self._parse_lock_date(form.get("open_from"))
+            fields["open_until"] = self._parse_lock_date(form.get("open_until"))
+        except ValueError as err:
+            return str(err)
+        if not fields["open_from"] and not fields["open_until"]:
+            return (
+                "A reporting window needs at least one date. To close an"
+                " obligation for good, flag it as migrated instead."
+            )
+        if (
+            fields["open_from"]
+            and fields["open_until"]
+            and fields["open_from"] > fields["open_until"]
+        ):
+            return "The window has to open before it closes."
+        fields["strength"] = "soft" if form.get("strength") == "soft" else "hard"
+        fields["year_basis"] = (
+            "reportingdate" if form.get("year_basis") == "reportingdate" else "years"
+        )
+        try:
+            fields["reporting_year"] = int(form.get("reporting_year") or 0) or None
+        except ValueError:
+            return "The reporting year has to be a number."
+        if fields["strength"] == "soft" and not fields["reporting_year"]:
+            return "A soft lock needs the reporting year it lets through."
+        return None
 
     security.declareProtected(view_management_screens, "obligation_locks_table")
 

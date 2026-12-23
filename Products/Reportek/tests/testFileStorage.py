@@ -481,6 +481,15 @@ class ZipDownloadTest(BaseTest, ConfigureReportek):
             self.assertEqual(encode_zip_name(orig_path, flags), expected)
 
 
+class DocumentInterfaceTest(BaseUnitTest):
+    def test_a_document_provides_IDocument(self):
+        # the subscribers, indexers and caching rules of documents are
+        # registered for IDocument
+        from Products.Reportek.interfaces import IDocument
+
+        self.assertTrue(IDocument.implementedBy(Document.Document))
+
+
 class FileContainerTest(BaseUnitTest):
     def test_default_attributes(self):
         t0 = int(time.time())

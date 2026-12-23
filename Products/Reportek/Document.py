@@ -393,6 +393,26 @@ def manage_addDocument(
         return error_message(self, "You must specify a file!", REQUEST=REQUEST)
 
 
+def _copyable_info(archive, name):
+    """The entry of the file ``name`` of the archive, when its compressed
+    data can be copied into a new archive as it is."""
+    try:
+        info = archive.getinfo(name)
+    except KeyError:
+        raise NotFound(NO_FILE_IN_ZIP)
+    if not _is_file(info):
+        raise NotFound(NO_FILE_IN_ZIP)
+    if info.flag_bits & ZIP_ENCRYPTED_FLAG:
+        raise BadRequest("A file is encrypted")
+    if info.file_size > ZIP_MEMBER_MAX_SIZE:
+        raise BadRequest("A file is too big to download from the archive")
+    if info.compress_type not in ZIP_COPY_METHODS:
+        raise BadRequest("A file is compressed in a way that cannot be copied")
+    if not _is_safe_path(info.filename):
+        raise BadRequest("A file has a name that is not safe to unpack")
+    return info
+
+
 @implementer(IDocument)
 class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
     """An External Document allows indexing and conversions.
@@ -826,34 +846,11 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
         that unpacks the new archive finds a file that is damaged.
         """
         self._check_zip_access()
-        if REQUEST.method != "POST":
-            raise BadRequest("The files are chosen with a POST request")
-        if not IDisableCSRFProtection.providedBy(REQUEST):
-            authenticator = getMultiAdapter((self, REQUEST), name="authenticator")
-            if not authenticator.verify("zip_selection"):
-                raise Unauthorized("Unable to verify authenticator")
-        if isinstance(names, str):
-            names = [names] if names else []
-        if not names or not all(isinstance(name, str) for name in names):
-            raise BadRequest("Choose at least one file")
-        # in the order of the choice, once each
-        names = list(dict.fromkeys(names))
-        if len(names) > ZIP_SELECTION_MAX_FILES:
-            raise BadRequest(
-                "Choose at most %d files at a time" % ZIP_SELECTION_MAX_FILES
-            )
+        names = self._chosen_names(REQUEST, names)
         if len(names) == 1:
             # one file is sent as it is, not in a zip archive of its own
             return self.zip_member(names[0], REQUEST, RESPONSE)
-        if not self.is_zip():
-            raise NotFound(NOT_A_ZIP)
-        try:
-            archive, close = self._open_zip()
-        except ArchiveTooBig as e:
-            raise BadRequest(str(e))
-        except ZIP_READ_ERRORS:
-            logger.warning(ZIP_UNREADABLE_LOG, self.absolute_url(), exc_info=True)
-            raise NotFound(NOT_A_ZIP)
+        archive, close = self._open_chosen_archive()
         try:
             infos = self._chosen_infos(archive, names)
             spool = self._copy_chosen(archive, infos)
@@ -875,26 +872,45 @@ class Document(CatalogAware, SimpleItem, IconShow.IconShow, DFlowCatalogAware):
             REQUEST, RESPONSE, spool, "application/zip", size, self.data_file.mtime
         )
 
+    def _chosen_names(self, REQUEST, names):
+        """The names of the files that are chosen, in the order of the choice
+        and once each, from a POST request that passes the CSRF check."""
+        if REQUEST.method != "POST":
+            raise BadRequest("The files are chosen with a POST request")
+        if not IDisableCSRFProtection.providedBy(REQUEST):
+            authenticator = getMultiAdapter((self, REQUEST), name="authenticator")
+            if not authenticator.verify("zip_selection"):
+                raise Unauthorized("Unable to verify authenticator")
+        if isinstance(names, str):
+            names = [names] if names else []
+        if not names or not all(isinstance(name, str) for name in names):
+            raise BadRequest("Choose at least one file")
+        names = list(dict.fromkeys(names))
+        if len(names) > ZIP_SELECTION_MAX_FILES:
+            raise BadRequest(
+                "Choose at most %d files at a time" % ZIP_SELECTION_MAX_FILES
+            )
+        return names
+
+    def _open_chosen_archive(self):
+        """The archive the files are chosen from, opened, and its close."""
+        if not self.is_zip():
+            raise NotFound(NOT_A_ZIP)
+        try:
+            return self._open_zip()
+        except ArchiveTooBig as e:
+            raise BadRequest(str(e))
+        except ZIP_READ_ERRORS:
+            logger.warning(ZIP_UNREADABLE_LOG, self.absolute_url(), exc_info=True)
+            raise NotFound(NOT_A_ZIP)
+
     def _chosen_infos(self, archive, names):
         """The entries of the files that are chosen, when they can be copied."""
         infos = []
         offsets = set()
         size = compressed = 0
         for name in names:
-            try:
-                info = archive.getinfo(name)
-            except KeyError:
-                raise NotFound(NO_FILE_IN_ZIP)
-            if not _is_file(info):
-                raise NotFound(NO_FILE_IN_ZIP)
-            if info.flag_bits & ZIP_ENCRYPTED_FLAG:
-                raise BadRequest("A file is encrypted")
-            if info.file_size > ZIP_MEMBER_MAX_SIZE:
-                raise BadRequest("A file is too big to download from the archive")
-            if info.compress_type not in ZIP_COPY_METHODS:
-                raise BadRequest("A file is compressed in a way that cannot be copied")
-            if not _is_safe_path(info.filename):
-                raise BadRequest("A file has a name that is not safe to unpack")
+            info = _copyable_info(archive, name)
             if info.header_offset in offsets:
                 # two files never share their bytes, but an archive that is made
                 # to be bigger when it is read could have them

@@ -210,6 +210,36 @@ def _text(element):
     return element.text if element is not None else None
 
 
+def _validation_outcome(root):
+    """The authenticationSuccess element of a CAS validation response, and
+    the last authenticationFailure element before it."""
+    failure = None
+    for element in root.iter():
+        if element.tag.endswith("authenticationSuccess"):
+            return element, failure
+        if element.tag.endswith("authenticationFailure"):
+            failure = element
+    return None, failure
+
+
+def _success_values(success):
+    """The values in an authenticationSuccess element by tag (the user,
+    the proxy granting ticket, the attributes); a repeated tag gives a
+    list."""
+    data = {}
+    for element in success.iter():
+        tag = element.tag.split("}")[-1]
+        if tag in ("authenticationSuccess", "attributes") or not element.text:
+            continue
+        if tag not in data:
+            data[tag] = element.text
+        elif isinstance(data[tag], list):
+            data[tag].append(element.text)
+        else:
+            data[tag] = [data[tag], element.text]
+    return data
+
+
 class ReportekCASPlugin(BasePlugin, Cacheable):
     """CAS/ECAS PAS plugin for Reportek.
 
@@ -961,33 +991,14 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         raise ValueError("CAS proxy chain not allowed: %r" % (chain,))
 
     def _parse_validation_response(self, response):
-        root = ElementTree.fromstring(response)
-        success = None
-        failure = None
-        for element in root.iter():
-            if element.tag.endswith("authenticationSuccess"):
-                success = element
-                break
-            if element.tag.endswith("authenticationFailure"):
-                failure = element
+        success, failure = _validation_outcome(ElementTree.fromstring(response))
         if failure is not None:
             raise ValueError(
                 "CAS authentication failure: %s" % (failure.get("code") or "unknown")
             )
         if success is None:
             raise ValueError("CAS authentication response missing success element")
-        data = {}
-        for element in success.iter():
-            tag = element.tag.split("}")[-1]
-            if tag not in ("authenticationSuccess", "attributes") and element.text:
-                if tag in data:
-                    current = data[tag]
-                    if isinstance(current, list):
-                        current.append(element.text)
-                    else:
-                        data[tag] = [current, element.text]
-                else:
-                    data[tag] = element.text
+        data = _success_values(success)
         return data.get("user"), data, data.get("proxyGrantingTicket")
 
     def _validateAuthenticationLevel(self, attributes):

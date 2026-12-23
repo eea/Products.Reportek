@@ -320,6 +320,27 @@ class FMEConversionApplicationV4Test(BaseUnitTest):
         (state, _status), _get = self._job_state(app, {"status": "FME_FAILURE"})
         self.assertEqual(state, "abort")
 
+    def test_v3_statuses_that_are_waited_for_or_left_alone(self):
+        app, _workitem, _env = self._make_app(api_version="v3")
+        for status in (
+            "SUBMITTED",
+            "QUEUED",
+            "DELAYED",
+            "PAUSED",
+            "IN_PROCESS",
+            "PULLED",
+        ):
+            (state, _status), _get = self._job_state(app, {"status": status})
+            self.assertEqual(state, "retry", status)
+        # a job that ran but whose translation did not succeed is left alone
+        for result in ({"status": "FME_FAILURE"}, None):
+            (state, status), _get = self._job_state(
+                app, {"status": "SUCCESS", "result": result}
+            )
+            self.assertEqual((state, status), (None, "SUCCESS"))
+        (state, status), _get = self._job_state(app, {"status": "SOMETHING_NEW"})
+        self.assertEqual((state, status), (None, "SOMETHING_NEW"))
+
     # ------------------------------------------------------------ download
     def test_v4_downloadzip_lists_the_output_folder(self):
         app, _workitem, env = self._make_app()
@@ -995,6 +1016,76 @@ class FMEConversionApplicationValidationTest(BaseUnitTest):
         app.FMEToken = ""
 
         self.assertIn("No FME token", " ".join(self._messages(app, "error")))
+
+    def test_the_server_must_be_a_web_address(self):
+        app = self._app()
+        app.FMEServer = " "
+        self.assertIn("FME Server is empty.", self._messages(app, "error"))
+        app.FMEServer = "fme.example"
+        self.assertIn(
+            "FME Server does not start with http:// or https://.",
+            self._messages(app, "warning"),
+        )
+
+    def test_a_v4_workspace_is_named_without_its_repository(self):
+        app = self._app(FMEWorkspace="repo/convert.fmw")
+        warnings = " ".join(self._messages(app, "warning"))
+        self.assertIn("bare workspace name in v4", warnings)
+
+    def test_v3_needs_the_upload_endpoint_and_the_transformation(self):
+        app = self._app(
+            FMEApiVersion="v3",
+            FMEWorkspaceParams=WKS_PARAMS_V3,
+            FMEResourceConnection="",
+            FMERepository="",
+            FMEWorkspace="repo/convert.fmw",
+        )
+        app.FMEUploadEndpoint = ""
+        app.FMETransformation = None
+        errors = self._messages(app, "error")
+        self.assertIn("FME Upload endpoint is empty.", errors)
+        self.assertIn("FME Transformation path is empty.", errors)
+        # the v4 settings mean nothing to v3
+        self.assertNotIn("FME Repository", " ".join(errors))
+        self.assertNotIn("FME Resource connection", " ".join(errors))
+        self.assertNotIn("bare workspace name", " ".join(self._messages(app)))
+
+    def test_v3_takes_any_upload_parameters(self):
+        app = self._app(
+            FMEApiVersion="v3",
+            FMEWorkspaceParams=WKS_PARAMS_V3,
+            FMEUploadParams="createDirectories: true",
+        )
+        self.assertNotIn("createDirectories", " ".join(self._messages(app)))
+
+    def test_tmdirectives_on_v3_is_not_reported(self):
+        app = self._app(
+            FMEApiVersion="v3",
+            FMEWorkspaceParams=(
+                "{{'publishedParameters': [], 'TMDirectives': {{'rtc': false}}}}"
+            ),
+        )
+        self.assertEqual(self._messages(app), [])
+
+    def test_a_workspace_that_is_not_an_fmw_file_is_a_warning(self):
+        app = self._app(FMEWorkspace="convert.txt")
+        self.assertIn(
+            "FME Workspace does not end in .fmw.", self._messages(app, "warning")
+        )
+
+    def test_a_template_that_cannot_be_rendered_is_explained(self):
+        # a positional field: no value is given for it; a lone closing brace
+        for template in ("{{'f': '{0}'}}", "{{'f': 'a}b'}}"):
+            app = self._app(FMEWorkspaceParams=template)
+            messages = " ".join(self._messages(app, "error"))
+            self.assertIn("cannot be rendered", messages, template)
+
+    def test_a_template_that_is_not_an_object_is_an_error(self):
+        app = self._app(FMEWorkspaceParams="['{GET_FILE}']")
+        self.assertIn(
+            "FME Workspace exec parameters must be a JSON object.",
+            self._messages(app, "error"),
+        )
 
     def test_saving_reports_the_problem_count(self):
         app = self._app(FMERepository="")
