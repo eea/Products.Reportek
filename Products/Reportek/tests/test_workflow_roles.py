@@ -413,6 +413,111 @@ class WorkflowRolesPublishedTest(PublishedTestBase):
         self.assertEqual(logger.log.call_args[0][3], "refused (managers only)")
 
 
+class WorkflowNestedCallsTest(PublishedTestBase):
+    """A published action that moves the envelope on to a step the engine
+    runs calls the same envelope method again, for that step: only the
+    publisher's own call is the user acting, the inner one is the engine."""
+
+    def afterSetUp(self):
+        super().afterSetUp()
+        # Begin (finished automatically) -> Check (a dummy step) -> End
+        self.process = self.app.WorkflowEngine.begin_end
+        self.process.Begin.finish_mode = 1
+        self.process.manage_delObjects(["begin_end"])
+        self.add_dummy_step("Check", "Begin", "End")
+        self.set_user_roles(["Member", "Reporter"])
+
+    def add_dummy_step(self, activity_id, after, before):
+        self.process.addActivity(
+            activity_id, split_mode="xor", join_mode="xor", kind="dummy"
+        )
+        self.process.addTransition(
+            id="%s_%s" % (after, activity_id), From=after, To=activity_id
+        )
+        self.process.addTransition(
+            id="%s_%s" % (activity_id, before), From=activity_id, To=before
+        )
+
+    def workitem(self, activity_id):
+        [wi] = [
+            w for w in self.env.objectValues("Workitem") if w.activity_id == activity_id
+        ]
+        return wi
+
+    def checked_actions(self, logger):
+        return [c[0][4] for c in logger.log.call_args_list]
+
+    def test_completing_a_step_runs_the_next_dummy_step_as_the_engine(self):
+        self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
+        with patch(LOGGER) as logger:
+            self.publish_action("activateWorkitem")
+            self.publish_action("completeWorkitem")
+        self.assertEqual(self.wi.status, "complete")
+        self.assertEqual(self.wi.completion_log[-1]["actor"], USER)
+        check = self.workitem("Check")
+        self.assertEqual(check.status, "complete")
+        self.assertEqual(check.completion_log[-1]["actor"], "openflow_engine")
+        self.assertEqual(self.workitem("End").status, "inactive")
+        # only the user's own two actions were checked, not the engine's
+        self.assertEqual(self.checked_actions(logger), ["activate", "complete"])
+
+    def test_a_published_dummy_step_runs_the_next_one_as_the_engine(self):
+        # Begin -> Check -> Check2 -> End, all but Begin dummy steps, and
+        # Check2 open only to managers: the user runs Check, the engine Check2
+        self.process.Begin.finish_mode = 0
+        self.process.manage_delObjects(["Check_End"])
+        self.add_dummy_step("Check2", "Check", "End")
+        begin = self.wi
+        self.wi = self.env.addWorkitem("Check", 0)
+        self.env.linkWorkitems(begin.id, [self.wi.id])
+        self.set_step_roles(pull=["Reporter"])
+        self.wi = begin
+        self.set_step_roles(pull=["Reporter"])
+        self.wi = self.workitem("Check")
+        self.env.getOpenFlowEngine().editActivitiesPullableOnRole(
+            "Manager", self.env.getInstanceProcessId(), ["Check2"]
+        )
+        self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
+        with patch(LOGGER) as logger:
+            self.publish_action("manageDummyActivity")
+        self.assertEqual(self.wi.status, "complete")
+        self.assertEqual(self.workitem("Check2").status, "complete")
+        self.assertEqual(
+            self.workitem("Check2").completion_log[-1]["actor"], "openflow_engine"
+        )
+        self.assertEqual(self.workitem("End").status, "inactive")
+        self.assertEqual(self.checked_actions(logger), ["run dummy activity"])
+
+    def test_completing_a_step_runs_the_next_automatic_step_as_the_engine(self):
+        # Begin (finished automatically) -> Auto (an automatic step without
+        # an application, completed automatically) -> End
+        self.process.manage_delObjects(["Begin_Check", "Check_End"])
+        self.process.addActivity(
+            "Auto", split_mode="xor", join_mode="xor", start_mode=1
+        )
+        self.process.addTransition(id="begin_auto", From="Begin", To="Auto")
+        self.process.addTransition(id="auto_end", From="Auto", To="End")
+        self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
+        with patch(LOGGER) as logger:
+            self.publish_action("activateWorkitem")
+            self.publish_action("completeWorkitem")
+        auto = self.workitem("Auto")
+        self.assertEqual(auto.status, "complete")
+        self.assertEqual(auto.completion_log[-1]["actor"], "openflow_engine")
+        # an automatic step is moved on by the forwarder, not here
+        self.assertEqual(self.checked_actions(logger), ["activate", "complete"])
+
+    def test_the_publishers_call_is_still_the_user(self):
+        # the user's own complete is still direct, though the engine's inner
+        # one is not: an actor in the request does not replace the user
+        self.mode(WORKFLOW_ROLE_CHECK_ENFORCE)
+        with patch(LOGGER) as logger:
+            self.publish_action("activateWorkitem")
+            self.publish_action("completeWorkitem", actor="mallory")
+        self.assertEqual(self.wi.completion_log[-1]["actor"], USER)
+        self.assertEqual(self.checked_actions(logger), ["activate", "complete"])
+
+
 class QAServiceAccountTest(PublishedTestBase):
     """QA results come as the body of a request to one of several URLs; the
     RabbitMQ QA application checks the account wherever it reads them."""
