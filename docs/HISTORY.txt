@@ -1,7 +1,7 @@
 Changelog
 =========
 
-102.6-dev0 - (unreleased)
+102.6 - (2026-12-28)
 ---------------------------
 * security: conversion output is sent with the headers of the stored
         files; removed unused code (doc_conversion.js, TmpFile,
