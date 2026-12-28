@@ -173,8 +173,8 @@ class DFMTestCase(BaseUnitTest):
             form=dict(update=True, dataflow_uris=newObligation, title=newTitle),
         )
         self.mappings.test.edit(request)
-        self.assertEqual(self.mappings.test.title, newTitle)
-        self.assertEqual(self.mappings.test.dataflow_uri, newObligation)
+        self.assertEqual(newTitle, self.mappings.test.title)
+        self.assertEqual(newObligation, self.mappings.test.dataflow_uri)
         self.assertTrue(self.mappings.test._edit.called)
 
     def test_multiple_records(self):
@@ -255,6 +255,27 @@ class DFMTestCase(BaseUnitTest):
             self.mappings.getSchemasForDataflows(
                 obligation, web_form_only=True, catalog=False
             ),
+        )
+
+    def test_getSchemaObjectsForDataflow_from_the_catalog(self):
+        obligation = "http://rod.eionet.eu.int/obligations/22"
+        schema1 = "http://schema.xx/schema1.xsd"
+        schema2 = "http://schema.xx/schema2.xsd"
+        schema3 = "http://schema.xx/schema3.xsd"
+        self.add_mapping("test1", "test title", obligation, [schema1], [schema2])
+        self.add_mapping("test2", "test title", obligation, [], [schema3])
+        brains = [
+            Mock(getObject=Mock(return_value=self.mappings[oid]))
+            for oid in ("test1", "test2")
+        ]
+        self.mappings.get_dataflow_mapping_records = Mock(return_value=brains)
+
+        every = self.mappings.getSchemaObjectsForDataflows(obligation, False)
+        self.assertEqual([schema1, schema2, schema3], [s["url"] for s in every])
+        with_webforms = self.mappings.getSchemaObjectsForDataflows(obligation, True)
+        self.assertEqual([schema2, schema3], [s["url"] for s in with_webforms])
+        self.mappings.get_dataflow_mapping_records.assert_called_with(
+            obligation, True, True
         )
 
     def test_getSchemaObjectsForDataflow(self):

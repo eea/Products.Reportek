@@ -1,9 +1,12 @@
+import os
+
 import transaction
 
 from Products.PythonScripts.PythonScript import PythonScript
 
-# DRY_RUN = True
-DRY_RUN = False
+# DRY_RUN=1 in the environment: report only, commit nothing (any value but
+# 0, false or no counts as a dry run)
+DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() not in ("", "0", "false", "no")
 
 fixed = []
 errors = []

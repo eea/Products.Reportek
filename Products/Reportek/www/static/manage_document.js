@@ -73,9 +73,6 @@ reportek.documents = {
             litem.append($("<a>", {
                 href: "/Converters/run_conversion?file=" + data.file + "&conv=" + lconv.xsl + "&source=local",
                 type: lconv.content_type_out,
-                conv_id: lconv.xsl,
-                conv_file: data.file,
-                conv_source: "local",
                 text: lconv.description
             }).append($("<span>"), {
                 text: lconv.more_info

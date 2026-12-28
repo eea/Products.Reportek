@@ -370,41 +370,14 @@ class RemoteRabbitMQQAApplication(BaseRemoteApplication):
         """Called on regular basis"""
         wk = getattr(self, workitem_id)
         l_wk_prop = self.get_act_metadata(wk)
-        payload = None
-        if self.REQUEST and self.REQUEST.get("BODY"):
-            try:
-                payload = json.loads(self.REQUEST.get("BODY"))
-            except Exception as e:
-                feedback_log.exception("Unable to parse payload: {}".format(str(e)))
+        payload = self._request_payload()
 
         if isinstance(payload, dict) and "uuid" in payload:
             # QA results, whichever URL the request came through
             wk.getMySelf()._check_service_account("deliver QA results")
 
         if payload and self.check_uuid(workitem_id, payload.get("uuid")):
-            if payload.get("errorMessage"):
-                wk.addEvent(
-                    "{} process failed due to:{}".format(
-                        self.app_name, payload.get("errorMessage")
-                    )
-                )
-                wk.failure = True
-                self.__finishApplication(workitem_id, REQUEST)
-            elif payload.get("jobId"):
-                # handle results
-                self.handle_result(wk, payload)
-            self.update_act_metadata(wk, payload)
-
-            handled = len(
-                [
-                    j
-                    for j in l_wk_prop["jobs_summary"]
-                    if l_wk_prop["jobs_summary"][j].get("completed")
-                    and l_wk_prop["jobs_summary"][j].get("valid")
-                ]
-            )
-            if l_wk_prop["number_of_jobs"] == handled:
-                self.__finishApplication(workitem_id, REQUEST)
+            self._take_results(wk, workitem_id, payload, l_wk_prop, REQUEST)
         else:
             feedback_log.warning("Invalid payload: {}".format(payload))
 
@@ -413,6 +386,39 @@ class RemoteRabbitMQQAApplication(BaseRemoteApplication):
             self.do_request(workitem_id)
 
         return 1
+
+    def _request_payload(self):
+        """The JSON body of the request, or None."""
+        if not (self.REQUEST and self.REQUEST.get("BODY")):
+            return None
+        try:
+            return json.loads(self.REQUEST.get("BODY"))
+        except Exception as e:
+            feedback_log.exception("Unable to parse payload: {}".format(str(e)))
+            return None
+
+    def _take_results(self, wk, workitem_id, payload, l_wk_prop, REQUEST):
+        """Record the error or the result the QA service sent, and end the
+        application once every job is handled."""
+        if payload.get("errorMessage"):
+            wk.addEvent(
+                "{} process failed due to:{}".format(
+                    self.app_name, payload.get("errorMessage")
+                )
+            )
+            wk.failure = True
+            self.__finishApplication(workitem_id, REQUEST)
+        elif payload.get("jobId"):
+            # handle results
+            self.handle_result(wk, payload)
+        self.update_act_metadata(wk, payload)
+
+        jobs = l_wk_prop["jobs_summary"]
+        handled = len(
+            [j for j in jobs if jobs[j].get("completed") and jobs[j].get("valid")]
+        )
+        if l_wk_prop["number_of_jobs"] == handled:
+            self.__finishApplication(workitem_id, REQUEST)
 
     def get_restricted_status(self, env, file_id):
         if file_id == "xml" and env.areRestrictions():

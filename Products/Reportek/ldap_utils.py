@@ -71,15 +71,22 @@ def search_ldap_users(context, term, params=None, exact_match=False):
         except (KeyError, ValueError, TypeError):
             continue
         for user_id, attrs in matches:
-            row = {name: _first(attrs.get(name)) for name in attrlist}
-            row["uid"] = row.get("uid") or user_id
-            if not row.get("dn"):
-                try:
-                    row["dn"] = getattr(users[row["uid"]].context, "DN", "")
-                except (AttributeError, KeyError, TypeError):
-                    row["dn"] = ""
+            row = _user_row(users, user_id, attrs, attrlist)
             results[row["uid"]] = row
     return list(results.values())
+
+
+def _user_row(users, user_id, attrs, attrlist):
+    """The row of a user a search found: its attributes, its uid and its dn
+    (read from the user when the search did not return it)."""
+    row = {name: _first(attrs.get(name)) for name in attrlist}
+    row["uid"] = row.get("uid") or user_id
+    if not row.get("dn"):
+        try:
+            row["dn"] = getattr(users[row["uid"]].context, "DN", "")
+        except (AttributeError, KeyError, TypeError):
+            row["dn"] = ""
+    return row
 
 
 def get_ldap_group_ids(context):

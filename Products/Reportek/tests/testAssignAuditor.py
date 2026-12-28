@@ -119,28 +119,32 @@ class RecoverAlreadyAssignedTest(BaseUnitTest):
     def test_reraises_when_no_matching_audit(self):
         self._details([_matching_audit(end_date="2024-02-01 00:00:00")])
         err = _http_error()
+        data = _audit_data()
         with self.assertRaises(HTTPError) as ctx:
-            self.stub._recover_already_assigned(self.engine, _audit_data(), err)
+            self.stub._recover_already_assigned(self.engine, data, err)
         self.assertIs(ctx.exception, err)
 
     def test_reraises_on_non_400(self):
         err = _http_error(status_code=500)
+        data = _audit_data()
         with self.assertRaises(HTTPError) as ctx:
-            self.stub._recover_already_assigned(self.engine, _audit_data(), err)
+            self.stub._recover_already_assigned(self.engine, data, err)
         self.assertIs(ctx.exception, err)
         self.assertFalse(self.engine.FGASRegistryAPI.get_auditor_details.called)
 
     def test_reraises_when_marker_absent(self):
         err = _http_error(auditor="Some other auditor error")
+        data = _audit_data()
         with self.assertRaises(HTTPError) as ctx:
-            self.stub._recover_already_assigned(self.engine, _audit_data(), err)
+            self.stub._recover_already_assigned(self.engine, data, err)
         self.assertIs(ctx.exception, err)
 
     def test_handles_missing_auditor_details(self):
         self.engine.FGASRegistryAPI.get_auditor_details.return_value = None
         err = _http_error()
+        data = _audit_data()
         with self.assertRaises(HTTPError) as ctx:
-            self.stub._recover_already_assigned(self.engine, _audit_data(), err)
+            self.stub._recover_already_assigned(self.engine, data, err)
         self.assertIs(ctx.exception, err)
 
 
@@ -188,7 +192,7 @@ class AssignAuditorTest(BaseUnitTest):
             "audited_companies": [_matching_audit()]
         }
         result = stub.assign_auditor()
-        self.assertEqual(json.loads(result)["success"], True)
+        self.assertIs(json.loads(result)["success"], True)
         self.assertTrue(stub.is_audit_assigned)
         expected = DateTime("2024-01-15 10:30:00").strftime(AUDIT_DATE_FORMAT)
         self.assertEqual(stub.audit_info["audit_start_date"], expected)

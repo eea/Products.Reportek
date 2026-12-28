@@ -28,6 +28,7 @@ import logging
 import numbers
 import operator
 import os
+from contextlib import suppress
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
@@ -66,7 +67,7 @@ from Products.Reportek.constants import (
 from Products.Reportek.events import LocalRolesChangedEvent
 from Products.Reportek.interfaces import ICollection
 from Products.Reportek.modification_date import set_reportek_modification_date
-from Products.Reportek.paginator import DiggPaginator, EmptyPage, InvalidPage
+from Products.Reportek.paginator import DiggPaginator, InvalidPage
 from Products.Reportek.rabbitmq import queue_msg
 from Products.Reportek.RepUtils import DFlowCatalogAware, getToolByName
 from Products.Reportek.permissions import (
@@ -433,7 +434,7 @@ class Collection(CatalogAware, Folder, Toolz, DFlowCatalogAware, BaseCollection)
                         }
         # retrieve the local accounts
         folders = catalog.searchResults(
-            **dict(meta_type=[METATYPE_COLLECTION], path=self.absolute_url(1))
+            meta_type=[METATYPE_COLLECTION], path=self.absolute_url(1)
         )
         for folder in folders:
             context = catalog.getobject(folder.data_record_id_)
@@ -820,32 +821,21 @@ class Collection(CatalogAware, Folder, Toolz, DFlowCatalogAware, BaseCollection)
         """returns the array for changeQueryString2"""
         # store the {key,value} pair in a dictionary
         l_query_array = {}
-        l_items = p_query_string.split("&")
-        for i in l_items:
+        for i in p_query_string.split("&"):
             l_temp = i.split("=")
-            l_key = l_temp[0]
-            l_value = "=".join(l_temp[1:])
-            l_query_array[l_key] = l_value
+            l_query_array[l_temp[0]] = "=".join(l_temp[1:])
 
         if isinstance(p_parameter, dict):
             # if p_parameter is a dictionary pass through every element
-            l_input_array = p_parameter
-            for i in list(l_input_array.keys()):
-                if l_input_array[i] is None:
-                    try:
-                        del l_query_array[i]
-                    except Exception:
-                        pass
-                else:
-                    l_query_array[i] = l_input_array[i]
+            changes = p_parameter.items()
         else:
-            if p_value is None:
-                try:
-                    del l_query_array[p_parameter]
-                except Exception:
-                    pass
+            changes = [(p_parameter, p_value)]
+        for key, value in changes:
+            if value is None:
+                with suppress(Exception):
+                    del l_query_array[key]
             else:
-                l_query_array[p_parameter] = p_value
+                l_query_array[key] = value
         return l_query_array
 
     def localities_rod(self):
@@ -1547,7 +1537,7 @@ class Collection(CatalogAware, Folder, Toolz, DFlowCatalogAware, BaseCollection)
             page = 1
         try:
             return paginator.page(page)
-        except (EmptyPage, InvalidPage):
+        except InvalidPage:  # EmptyPage too
             return paginator.page(paginator.num_pages)
 
     @zpublish(False)

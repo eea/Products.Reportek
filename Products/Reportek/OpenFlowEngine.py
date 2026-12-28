@@ -547,7 +547,8 @@ class OpenFlowEngine(Folder, Toolz):
                 content = app.read()
                 if isinstance(content, str):  # noqa: F821
                     content = content.encode("utf-8")
-                checksum = hashlib.md5(content).hexdigest()
+                # tells whether an application changed, not a security check
+                checksum = hashlib.md5(content, usedforsecurity=False).hexdigest()
             else:
                 # other types will be checked based on type only
                 checksum = ""
@@ -824,14 +825,16 @@ class OpenFlowEngine(Folder, Toolz):
             msg_parts = [message, "Some of the following apps differ:"]
             for app in problem_apps:
                 if "sourceName" in app:
-                    additionalPathInfo = " (path on source was: %s)" % app["sourceName"]
+                    additional_path_info = (
+                        " (path on source was: %s)" % app["sourceName"]
+                    )
                 else:
-                    additionalPathInfo = ""
+                    additional_path_info = ""
                 msg = "App %s with path: %s is <b>%s</b>%s" % (
                     app["name"],
                     app["path"],
                     app["cmp_result"],
-                    additionalPathInfo,
+                    additional_path_info,
                 )
                 msg_parts.append(msg)
                 logger.warning(
@@ -841,7 +844,7 @@ class OpenFlowEngine(Folder, Toolz):
                         app["name"],
                         app["path"],
                         app["cmp_result"],
-                        additionalPathInfo,
+                        additional_path_info,
                     )
                 )
             msg_parts.append("")
@@ -1144,7 +1147,7 @@ def handle_application_move_events(obj):
         if proc_new:
             valid_new_ids = proc_new.listActivities()
 
-    if obj.oldName and obj.newName and not obj.oldParent == obj.newParent and match_old:
+    if obj.oldName and obj.newName and obj.oldParent != obj.newParent and match_old:
         messages.append("Application %s moved!" % (obj.oldName))
     if obj.oldName and not obj.newName:
         messages.append("Application %s deleted!" % (obj.oldName))

@@ -88,7 +88,7 @@ class PoBlock(object):
         self.blockLines.append('%s "%s"\n' % (self.msgstr, transMsg))
         self.blockLines.append("\n")
 
-    def replaceTranslationPreserveVars(self, trMsg=" ✕ "):
+    def replace_translation_preserve_vars(self, tr_msg=" ✕ "):
         for i, line in enumerate(self.blockLines):
             if line.startswith(self.msgstr):
                 break
@@ -96,7 +96,7 @@ class PoBlock(object):
         vars_and_ends = [""]
         vars_and_ends.extend(["${%s}" % var for var in self.i18n_vars])
         vars_and_ends.append("")
-        self.blockLines.append(self.msgstr + ' "' + trMsg.join(vars_and_ends) + '"\n')
+        self.blockLines.append(self.msgstr + ' "' + tr_msg.join(vars_and_ends) + '"\n')
         self.blockLines.append("\n")
 
     def foundInHtml(self, html_base_name):
@@ -126,9 +126,9 @@ class PoBlock(object):
 
 
 def po_load(
-    file_name, poHeader=None, bySrc=None, byMsgid=None, noPerifericQuotes=False
+    file_name, po_header_list=None, by_src=None, by_msgid=None, noPerifericQuotes=False
 ):
-    # note that in case of bySrc we will have overlappings
+    # note that in case of by_src we will have overlappings
     # (because msg-id-stuff was not thoroughly implemented)
     # at the end of the day they reffer to the same message.
     # this overwirting may mismatch the soruces
@@ -140,8 +140,8 @@ def po_load(
         line = line.strip()
 
         if state == "header":
-            if poHeader is not None:
-                poHeader.append(line)
+            if po_header_list is not None:
+                po_header_list.append(line)
             if not line:
                 state = "comments"
                 continue
@@ -172,14 +172,14 @@ def po_load(
                 block.blockLines.append(line)
 
                 state = "comments"
-                # if block.lookForThis in bySrc:
-                #    print bySrc[block.lookForThis].getBlockText()
+                # if block.lookForThis in by_src:
+                #    print by_src[block.lookForThis].getBlockText()
                 #    print " +++ collision with:"
                 #    print block.getBlockText()
-                if bySrc is not None:
-                    bySrc[block.lookForThis] = block
-                if byMsgid is not None:
-                    byMsgid[block.msgidOrSrc] = block
+                if by_src is not None:
+                    by_src[block.lookForThis] = block
+                if by_msgid is not None:
+                    by_msgid[block.msgidOrSrc] = block
                 block = PoBlock(noPerifericQuotes=noPerifericQuotes)
                 continue
             else:

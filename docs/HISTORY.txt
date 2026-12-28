@@ -1,6 +1,47 @@
 Changelog
 =========
 
+102.6 - (2026-12-28)
+---------------------------
+* security: conversion output is sent with the headers of the stored
+        files; removed unused code (doc_conversion.js, TmpFile,
+        find_non_ascii.py); add tests
+* setup.py: python_requires >=3.12, the version it runs and is tested on
+* the FME upload form posts to manage_addFMEConvertibleFile (was
+        manage_addFMEConvFile, a name that only differed by case from the
+        form, manage_addfmeconvfile)
+* refactor: callApplication of the remote QA applications, the envelopes
+        API filter and the EU Login redirect each return in one place;
+        add tests
+* refactor: the follow-up of the QA jobs is split into smaller steps;
+        repeated strings are constants
+* fix_broken_python_scripts: DRY_RUN=1 in the environment for a dry run
+        (was an edit of the script)
+* bug fix: the workflow graph failed for a transition added without a
+        condition, and showed an error instead of its error image when the
+        converter failed (the image had moved to www/images)
+* removed unused code: xpdl2openflow.py, openflow2xpdl.py, xpdlparser.py,
+        xpdldefinitions.py (no caller since 2014)
+* tests: the EU Login tests run in Jenkins (python-cas is installed for
+        the test runs); more tests (RabbitMQ client, cache headers,
+        workflow graph, QA applications, EU Login plugin, zodbupdate
+        rules, collection sorting)
+* sonarqube fixes (literals, unused variables, needless list() calls);
+        the Eionet site styles (www/static/eionet) are not analysed
+* sonarqube fixes in the tests (one call per assertRaises block, specific
+        exceptions and assertions)
+* sonarqube fixes (naming, specific exceptions for registry and RabbitMQ
+        failures, assertion order in the tests)
+* refactor: split complex functions into smaller steps; add tests
+* refactor: split more complex functions (CAS ticket validation, zip
+        selection, FME settings and jobs, obligation lock form); add tests
+* refactor: split more complex functions (adding envelopes, the
+        collection paths from the registry, running a QA script, the QA
+        results callback, dataflow schemas, FME uploaded files); add tests
+* refactor: split more complex functions (the export data of deliveries,
+        cataloging, UNS subscriptions, zipped QA feedback, the query string
+        helper of collections); add tests
+
 102.5 - (2026-12-23)
 ---------------------------
 * bug fix: completing a step that moves the envelope on to a dummy or an

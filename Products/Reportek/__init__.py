@@ -182,75 +182,83 @@ def setup_catalog(app):
     return catalog
 
 
-def create_reportek_objects(app):
-    # Add ReportekEngine instance
+def _ensure_object(app, obj_id, factory):
+    """The object ``obj_id`` of the root, added with ``factory()`` if it is
+    missing."""
     try:
-        repo_engine = getattr(app, constants.ENGINE_ID)
+        return getattr(app, obj_id)
     except AttributeError:
-        repo_engine = ReportekEngine.ReportekEngine()
-        app._setObject(constants.ENGINE_ID, repo_engine)
+        obj = factory()
+        app._setObject(obj_id, obj)
+        return obj
 
-    # Add converters folder
-    try:
-        converters = getattr(app, constants.CONVERTERS_ID)
-    except AttributeError:
-        converters = Converters.Converters()
-        app._setObject(constants.CONVERTERS_ID, converters)
+
+def _set_ldap_memcached_servers():
+    """Point pas.plugins.ldap at the memcached servers of
+    LDAP_MEMCACHED_SERVERS, unless they are set already."""
+    ldap_memcached = os.environ.get("LDAP_MEMCACHED_SERVERS", "").strip()
+    if not ldap_memcached:
+        return
+    from pas.plugins.ldap.interfaces import ICacheSettingsRecordProvider
+    from zope.component import queryUtility as _queryUtility
+
+    provider = _queryUtility(ICacheSettingsRecordProvider)
+    if provider is not None:
+        record = provider()
+        if not record.value:
+            record.value = ldap_memcached
+
+
+def _ensure_key_manager(app):
+    """The plone.keyring key manager of the root, added if it is missing."""
+    if getattr(app, "key_manager", None) is None:
+        app.key_manager = KeyManager()
+        app._p_changed = 1
+        if logger is not None:
+            logger.info("Adding key manager")
+
+
+def create_reportek_objects(app):
+    _ensure_object(app, constants.ENGINE_ID, ReportekEngine.ReportekEngine)
+    _ensure_object(app, constants.CONVERTERS_ID, Converters.Converters)
 
     # /QARepository is no longer created: local QA scripts were removed, see
     # Products.Reportek.qa and the u20261125 update.
 
-    # Add dataflow mapping
-    try:
-        dataflow_mapping = getattr(app, constants.DATAFLOW_MAPPINGS)
-    except AttributeError:
-        dataflow_mapping = DataflowMappings.DataflowMappings()
-        app._setObject(constants.DATAFLOW_MAPPINGS, dataflow_mapping)
-
-    # Add OpenFlowEngine instance
-    try:
-        workflow = getattr(app, constants.WORKFLOW_ENGINE_ID)
-    except AttributeError:
-        workflow = OpenFlowEngine.OpenFlowEngine(constants.WORKFLOW_ENGINE_ID)
-        app._setObject(constants.WORKFLOW_ENGINE_ID, workflow)
-
-    # Add Catalog
+    _ensure_object(app, constants.DATAFLOW_MAPPINGS, DataflowMappings.DataflowMappings)
+    _ensure_object(
+        app,
+        constants.WORKFLOW_ENGINE_ID,
+        lambda: OpenFlowEngine.OpenFlowEngine(constants.WORKFLOW_ENGINE_ID),
+    )
     setup_catalog(app)
-
-    # Add Reportek Utilities
-    try:
-        reportek_utilities = getattr(app, constants.REPORTEK_UTILITIES)
-    except AttributeError:
-        reportek_utilities = ReportekUtilities.ReportekUtilities(
+    _ensure_object(
+        app,
+        constants.REPORTEK_UTILITIES,
+        lambda: ReportekUtilities.ReportekUtilities(
             constants.REPORTEK_UTILITIES, "Reportek Utilities"
-        )
-        app._setObject(constants.REPORTEK_UTILITIES, reportek_utilities)
-
-    # Add Reportek API
-    try:
-        reportek_api = getattr(app, constants.REPORTEK_API)
-    except AttributeError:
-        reportek_api = ReportekAPI.ReportekAPI(constants.REPORTEK_API, "Reportek API")
-        app._setObject(constants.REPORTEK_API, reportek_api)
-
-    # Add Registry Management
+        ),
+    )
+    _ensure_object(
+        app,
+        constants.REPORTEK_API,
+        lambda: ReportekAPI.ReportekAPI(constants.REPORTEK_API, "Reportek API"),
+    )
     if REPORTEK_DEPLOYMENT == DEPLOYMENT_BDR:
         from . import RegistryManagement
 
-        try:
-            registry_management = getattr(app, constants.REGISTRY_MANAGEMENT)
-        except AttributeError:
-            registry_management = RegistryManagement.RegistryManagement(
+        _ensure_object(
+            app,
+            constants.REGISTRY_MANAGEMENT,
+            lambda: RegistryManagement.RegistryManagement(
                 constants.REGISTRY_MANAGEMENT, "FGases registry"
-            )
-            app._setObject(constants.REGISTRY_MANAGEMENT, registry_management)
-
-    # Add portal_registry
-    try:
-        portal_registry = getattr(app, constants.REGISTRY)
-    except AttributeError:
-        portal_registry = Registry(constants.REGISTRY, "Portal Registry")
-        app._setObject(constants.REGISTRY, portal_registry)
+            ),
+        )
+    portal_registry = _ensure_object(
+        app,
+        constants.REGISTRY,
+        lambda: Registry(constants.REGISTRY, "Portal Registry"),
+    )
 
     # Register the named utility.
     # Register a proxy rather than the persistent object itself: a ZODB object
@@ -259,32 +267,16 @@ def create_reportek_objects(app):
     # ThreadSafeRegistryProxy. The object is passed as the no-request fallback,
     # so startup and the console scripts behave exactly as before.
     gsm = getGlobalSiteManager()
-    # gsm.registerUtility(portal_registry, IRegistry, name=constants.REGISTRY)
     gsm.registerUtility(ThreadSafeRegistryProxy(portal_registry), IRegistry)
 
     registry = getUtility(IRegistry)
     # setup registry for caching purposes
     registry_setup(registry)
 
-    ldap_memcached = os.environ.get("LDAP_MEMCACHED_SERVERS", "").strip()
-    if ldap_memcached:
-        from pas.plugins.ldap.interfaces import ICacheSettingsRecordProvider
-        from zope.component import queryUtility as _queryUtility
-
-        provider = _queryUtility(ICacheSettingsRecordProvider)
-        if provider is not None:
-            record = provider()
-            if not record.value:
-                record.value = ldap_memcached
+    _set_ldap_memcached_servers()
 
     # register key manager from plone.keyring
-    km = getattr(app, "key_manager", None)
-    if km is None:
-        km = KeyManager()
-        app.key_manager = km
-        app._p_changed = 1
-        if logger is not None:
-            logger.info("Adding key manager")
+    _ensure_key_manager(app)
     proxy_km = ThreadSafeKeyManagerProxy()
     gsm.registerUtility(proxy_km, IKeyManager)
 

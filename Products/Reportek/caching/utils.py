@@ -311,7 +311,7 @@ def isModified(request, lastModified=None):
     return False
 
 
-def visibleToRole(published, role, permission="View"):
+def visible_to_role(published, role, permission="View"):
     """Determine if the published object would be visible to the given
     role.
 

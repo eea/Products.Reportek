@@ -177,6 +177,90 @@ class TestReportekCASPlugin(unittest.TestCase):
         self.assertEqual(attributes["storkId"], ["STORK-1", "STORK-2"])
         self.assertIsNone(pgtiou)
 
+    def test_a_failure_response_names_its_code(self):
+        xml = b"""
+        <cas:serviceResponse xmlns:cas="https://ecas.ec.europa.eu/cas/schemas">
+          <cas:authenticationFailure code="INVALID_TICKET">
+            Ticket ST-1 not recognized
+          </cas:authenticationFailure>
+        </cas:serviceResponse>
+        """
+        with self.assertRaises(ValueError) as raised:
+            self.plugin._parse_validation_response(xml)
+        self.assertEqual(
+            str(raised.exception), "CAS authentication failure: INVALID_TICKET"
+        )
+
+    def test_a_failure_without_a_code_is_unknown(self):
+        xml = b"""
+        <cas:serviceResponse xmlns:cas="https://ecas.ec.europa.eu/cas/schemas">
+          <cas:authenticationFailure>no</cas:authenticationFailure>
+        </cas:serviceResponse>
+        """
+        with self.assertRaises(ValueError) as raised:
+            self.plugin._parse_validation_response(xml)
+        self.assertEqual(str(raised.exception), "CAS authentication failure: unknown")
+
+    def test_a_failure_before_a_success_is_a_failure(self):
+        xml = b"""
+        <cas:serviceResponse xmlns:cas="https://ecas.ec.europa.eu/cas/schemas">
+          <cas:authenticationFailure code="X">no</cas:authenticationFailure>
+          <cas:authenticationSuccess>
+            <cas:user>ecas-id-1</cas:user>
+          </cas:authenticationSuccess>
+        </cas:serviceResponse>
+        """
+        with self.assertRaises(ValueError) as raised:
+            self.plugin._parse_validation_response(xml)
+        self.assertEqual(str(raised.exception), "CAS authentication failure: X")
+
+    def test_a_failure_after_the_success_is_not_read(self):
+        xml = b"""
+        <cas:serviceResponse xmlns:cas="https://ecas.ec.europa.eu/cas/schemas">
+          <cas:authenticationSuccess>
+            <cas:user>ecas-id-1</cas:user>
+          </cas:authenticationSuccess>
+          <cas:authenticationFailure code="X">no</cas:authenticationFailure>
+        </cas:serviceResponse>
+        """
+        user, _attributes, _pgtiou = self.plugin._parse_validation_response(xml)
+        self.assertEqual(user, "ecas-id-1")
+
+    def test_a_response_without_success_or_failure_is_refused(self):
+        xml = b"""
+        <cas:serviceResponse xmlns:cas="https://ecas.ec.europa.eu/cas/schemas">
+          <cas:somethingElse/>
+        </cas:serviceResponse>
+        """
+        with self.assertRaises(ValueError) as raised:
+            self.plugin._parse_validation_response(xml)
+        self.assertEqual(
+            str(raised.exception),
+            "CAS authentication response missing success element",
+        )
+
+    def test_an_attribute_repeated_three_times_keeps_all(self):
+        xml = b"""
+        <cas:serviceResponse xmlns:cas="https://ecas.ec.europa.eu/cas/schemas">
+          <cas:authenticationSuccess>
+            <cas:user>ecas-id-1</cas:user>
+            <cas:proxyGrantingTicket>PGTIOU-1</cas:proxyGrantingTicket>
+            <cas:attributes>
+              <cas:groups>a</cas:groups>
+              <cas:groups>b</cas:groups>
+              <cas:groups>c</cas:groups>
+              <cas:empty/>
+            </cas:attributes>
+          </cas:authenticationSuccess>
+        </cas:serviceResponse>
+        """
+        user, attributes, pgtiou = self.plugin._parse_validation_response(xml)
+        self.assertEqual(user, "ecas-id-1")
+        self.assertEqual(attributes["groups"], ["a", "b", "c"])
+        self.assertNotIn("empty", attributes)
+        self.assertNotIn("attributes", attributes)
+        self.assertEqual(pgtiou, "PGTIOU-1")
+
     def test_extract_credentials_uses_request_session_and_is_pickle_safe(self):
         session = ZopeBeakerSessionWrapper(DummySession())
         request = DummyRequest(session=session, ticket="ST-1")

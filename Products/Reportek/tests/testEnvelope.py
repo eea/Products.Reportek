@@ -190,6 +190,126 @@ class EnvelopeTestCase(BaseTest):
                 previous_delivery="",
             )
 
+    def add(self, year="2003", endyear="2004", REQUEST=None, **kwargs):
+        col = self.app.collection
+        self.login()
+        self.app.REQUEST.AUTHENTICATED_USER = getSecurityManager().getUser()
+        return col.manage_addProduct["Reportek"].manage_addEnvelope(
+            "Title",
+            "Description",
+            year,
+            endyear,
+            "",
+            "http://rod.eionet.eu.int/localities/1",
+            REQUEST=REQUEST,
+            **kwargs,
+        )
+
+    def envelopes(self):
+        return self.app.collection.objectValues("Report Envelope")
+
+    def test_without_a_workflow_process_no_envelope_is_added(self):
+        from Products.Reportek.OpenFlowEngine import OpenFlowEngine
+
+        no_process = Mock(
+            return_value=(1, (LookupError, "No process for the obligation"))
+        )
+        with patch.object(OpenFlowEngine, "findProcess", no_process), self.assertRaises(
+            LookupError
+        ) as raised:
+            self.add()
+        self.assertEqual(str(raised.exception), "No process for the obligation")
+        self.assertEqual(self.envelopes(), [])
+
+    def test_an_envelope_for_a_future_year_is_refused(self):
+        next_year = str(DateTime().year() + 1)
+        with self.assertRaises(ValueError) as raised:
+            self.add(next_year, "")
+        self.assertIn("future year", str(raised.exception))
+        # the end year alone counts too
+        with self.assertRaises(ValueError):
+            self.add("", next_year)
+        self.assertEqual(self.envelopes(), [])
+
+    def test_the_add_form_says_why_a_future_year_is_refused(self):
+        request = self.app.REQUEST
+        request.environ["HTTP_REFERER"] = "http://x/collection/manage_addEnvelopeForm"
+        self.app.collection.manage_addEnvelopeForm = Mock(return_value="the form")
+        body = self.add(str(DateTime().year() + 1), "", REQUEST=request)
+        self.assertEqual(body, "the form")
+        error = self.app.collection.manage_addEnvelopeForm.call_args[1]["error"]
+        self.assertEqual(
+            error,
+            "You cannot submit a report which relates to a future"
+            + " " * 25
+            + "year. Please fill in the correct year!",
+        )
+        self.assertEqual(self.envelopes(), [])
+
+    def test_a_preliminary_obligation_may_be_for_a_future_year(self):
+        engine = self.app[constants.ENGINE_ID]
+        engine.preliminary_obligations = list(self.app.collection.get_dataflow_uris())
+        self.add(str(DateTime().year() + 1), "")
+        [envelope] = self.envelopes()
+        self.assertEqual(envelope.year, DateTime().year() + 1)
+
+    def test_the_documents_of_a_previous_delivery_are_copied(self):
+        from Products.Reportek import RepUtils
+        from Products.Reportek.Envelope import Envelope
+
+        ids = patch.object(RepUtils, "generate_id", side_effect=["env1", "env2"])
+        ids.start()
+        self.addCleanup(ids.stop)
+        self.add()
+        [previous] = self.envelopes()
+        previous.objectIds = Mock(return_value=["data.txt"])
+        previous.manage_copyObjects = Mock(return_value="clipboard")
+        with patch.object(Envelope, "manage_pasteObjects") as paste:
+            self.add(previous_delivery=previous.absolute_url(1))
+        previous.objectIds.assert_called_with("Report Document")
+        previous.manage_copyObjects.assert_called_once_with(["data.txt"])
+        paste.assert_called_once_with("clipboard")
+        self.assertEqual(len(self.envelopes()), 2)
+
+    def test_a_request_is_sent_back_to_the_collection(self):
+        request = self.app.REQUEST
+        request.RESPONSE.redirect = Mock(return_value="redirected")
+        self.assertEqual(self.add(REQUEST=request), "redirected")
+        request.RESPONSE.redirect.assert_called_once_with(
+            self.app.collection.absolute_url()
+        )
+        self.assertEqual(len(self.envelopes()), 1)
+
+    def test_a_json_request_gets_the_envelope(self):
+        request = self.app.REQUEST
+        request.environ["HTTP_ACCEPT"] = constants.CONTENT_TYPE_JSON
+        body = json.loads(self.add(REQUEST=request))
+        [envelope] = self.envelopes()
+        self.assertEqual(body["errors"], [])
+        [data] = body["envelopes"]
+        self.assertEqual(data["url"], envelope.absolute_url())
+        self.assertEqual(data["title"], "Title")
+        self.assertEqual(data["description"], "Description")
+        self.assertEqual(data["periodStartYear"], 2003)
+        self.assertEqual(data["periodEndYear"], 2004)
+        self.assertNotIn("companyId", data)
+        self.assertEqual(request.RESPONSE.getStatus(), 201)
+        self.assertEqual(
+            request.RESPONSE.getHeader("Content-Type"), constants.CONTENT_TYPE_JSON
+        )
+
+    def test_a_json_request_on_bdr_gets_the_company(self):
+        from Products.Reportek import Envelope as module
+
+        request = self.app.REQUEST
+        request.environ["HTTP_ACCEPT"] = constants.CONTENT_TYPE_JSON
+        export = {"company_id": "42", "company": "ACME"}
+        with patch.object(
+            module, "REPORTEK_DEPLOYMENT", module.DEPLOYMENT_BDR
+        ), patch.object(module.Envelope, "get_export_data", Mock(return_value=export)):
+            [data] = json.loads(self.add(REQUEST=request))["envelopes"]
+        self.assertEqual((data["companyId"], data["companyName"]), ("42", "ACME"))
+
     def test_saveXML_on_released_envelope(self):
         from Products.Reportek import exceptions
 

@@ -72,7 +72,7 @@ def checkMigration(module_name):
             Please use these argumets named only, or extend the code below to
             support them from args too!
             """
-            thisUpdateName = module_name.split(".")[-1]
+            this_update_name = module_name.split(".")[-1]
             try:
                 version = importlib.import_module(module_name).VERSION
                 version = int(version)
@@ -84,13 +84,15 @@ def checkMigration(module_name):
             # but we need some defaults here, thus we inspect the spec of the
             # inner function
             try:
-                aSpec = inspect.getfullargspec(migrationFunc)
+                arg_spec = inspect.getfullargspec(migrationFunc)
             except AttributeError:  # pragma: no cover - Python 2 compatibility
-                aSpec = inspect.getargspec(migrationFunc)
-            defaults = aSpec.defaults or ()
+                arg_spec = inspect.getargspec(migrationFunc)
+            defaults = arg_spec.defaults or ()
             defaultArgs = {}
             # skip the initial, non-default ones
-            for i, arg in enumerate(aSpec.args[len(aSpec.args) - len(defaults) :]):
+            for i, arg in enumerate(
+                arg_spec.args[len(arg_spec.args) - len(defaults) :]
+            ):
                 defaultArgs[arg] = defaults[i]
             # if we have a default in the inner function for skip
             # and it is not overridden by the actual arguments in the call
@@ -116,14 +118,14 @@ def checkMigration(module_name):
                 version = kwargs.pop("version", version)
 
             def _trackMigration():
-                thisUpdate = migs.get(thisUpdateName)
-                if not thisUpdate:
-                    thisUpdate = MigrationEntry(thisUpdateName, version)
-                    migs[thisUpdateName] = thisUpdate
+                this_update = migs.get(this_update_name)
+                if not this_update:
+                    this_update = MigrationEntry(this_update_name, version)
+                    migs[this_update_name] = this_update
                 elif version:
-                    if thisUpdate.version >= version:
+                    if this_update.version >= version:
                         return None
-                return thisUpdate
+                return this_update
 
             # the real update (it will also commit)
             ret = migrationFunc(app, *args, **kwargs)
@@ -139,7 +141,7 @@ def checkMigration(module_name):
                     if version:
                         mig.version = version
                     mig.current_ts = time.time()
-                    migs[thisUpdateName] = mig
+                    migs[this_update_name] = mig
                     transaction.commit()
 
             return ret

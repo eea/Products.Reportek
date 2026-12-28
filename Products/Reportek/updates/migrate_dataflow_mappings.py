@@ -24,7 +24,7 @@ def do_update(app):
             dataflows[ob.dataflow_uri] = [data]
 
     for k, v in list(dataflows.items()):
-        oid = "".join(choice(ascii_uppercase) for i in range(12))
+        oid = "".join(choice(ascii_uppercase) for _ in range(12))
         ob = DataflowMappingsRecord(oid, v[0]["title"], k)
         mappings._setObject(oid, ob)
         schemas = []

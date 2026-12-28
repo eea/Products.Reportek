@@ -19,6 +19,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
+from typing import Optional
 from urllib.parse import urlencode, urljoin, urlparse, urlunparse, parse_qsl
 
 import requests
@@ -109,9 +110,9 @@ class ReportekCASPrincipal:
     """Authenticated CAS principal compatible with old anz.casclient."""
 
     id: str
-    ecas_id: str = None
-    meta: dict = None
-    pgt: str = None
+    ecas_id: Optional[str] = None
+    meta: Optional[dict] = None
+    pgt: Optional[str] = None
     plugin: object = None
 
     def getId(self):
@@ -173,6 +174,11 @@ def _strip_ticket(url):
     return urlunparse(parsed._replace(query=urlencode(query)))
 
 
+def _without_ticket(url, query):
+    """The URL with its query string, without the ticket parameter."""
+    return _strip_ticket("%s?%s" % (url, query) if query else url)
+
+
 def _is_page_navigation(request):
     """Whether a browser asks for a page to show: Sec-Fetch-Mode navigate,
     or, from a browser that does not send it, HTML accepted."""
@@ -202,6 +208,36 @@ def redirect_without_ticket(event):
 
 def _text(element):
     return element.text if element is not None else None
+
+
+def _validation_outcome(root):
+    """The authenticationSuccess element of a CAS validation response, and
+    the last authenticationFailure element before it."""
+    failure = None
+    for element in root.iter():
+        if element.tag.endswith("authenticationSuccess"):
+            return element, failure
+        if element.tag.endswith("authenticationFailure"):
+            failure = element
+    return None, failure
+
+
+def _success_values(success):
+    """The values in an authenticationSuccess element by tag (the user,
+    the proxy granting ticket, the attributes); a repeated tag gives a
+    list."""
+    data = {}
+    for element in success.iter():
+        tag = element.tag.split("}")[-1]
+        if tag in ("authenticationSuccess", "attributes") or not element.text:
+            continue
+        if tag not in data:
+            data[tag] = element.text
+        elif isinstance(data[tag], list):
+            data[tag].append(element.text)
+        else:
+            data[tag] = [data[tag], element.text]
+    return data
 
 
 class ReportekCASPlugin(BasePlugin, Cacheable):
@@ -600,46 +636,58 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             assertion = None
             self._markSessionLevelRequired(request)
         if not assertion:
-            ticket = request.form.get("ticket") or request.get("ticket")
-            if not ticket:
+            assertion = self._assertionFromTicket(request, session)
+            if not assertion:
                 return None
-            service = self.getService(raw=True)
-            try:
-                assertion = self.validateServiceTicket(service, ticket)
-            except AuthenticationLevelTooLow as error:
-                # the user did log in, with a weaker login than the site
-                # requires: say so, instead of showing the page anonymous
-                LOG.warning("CAS login refused: %s", error)
-                self._markLevelRequired(request, ticket)
-                return None
-            except Exception:
-                LOG.warning("CAS service ticket validation failed", exc_info=True)
-                return None
-
-            if session is None:
-                session = self._getRequestSession(request, create=True)
-            if session is not None:
-                session = self._rotateSession(request, session)
-                session_id = self._getSessionKey(session)
-                if session_id:
-                    self._addSession(ticket, session_id)
-                    # The user just re-authenticated against CAS, so a stale
-                    # revocation must not follow them into the new session.
-                    self._clearRevocation(session_id)
-                if self.useSession:
-                    session.set(self.CAS_ASSERTION, assertion)
-                    # the session keeps the login: the ticket can go
-                    self._markTicketRedirect(request, ticket)
-            else:
-                LOG.warning(
-                    "CAS assertion validated but no session data could be created"
-                )
-            self._mapAssertionUser(assertion)
 
         principal = assertion.getPrincipal()
         creds["login"] = self._getLoginFromPrincipal(principal)
         creds["display_name"] = self._getDisplayNameFromPrincipal(principal)
         return creds
+
+    def _assertionFromTicket(self, request, session):
+        """The assertion of the request's CAS ticket, validated, or None.
+
+        The session (made if needed, then rotated) keeps the login, and the
+        ticket is mapped to it for the single logout."""
+        ticket = request.form.get("ticket") or request.get("ticket")
+        if not ticket:
+            return None
+        service = self.getService(raw=True)
+        try:
+            assertion = self.validateServiceTicket(service, ticket)
+        except AuthenticationLevelTooLow as error:
+            # the user did log in, with a weaker login than the site
+            # requires: say so, instead of showing the page anonymous
+            LOG.warning("CAS login refused: %s", error)
+            self._markLevelRequired(request, ticket)
+            return None
+        except Exception:
+            LOG.warning("CAS service ticket validation failed", exc_info=True)
+            return None
+
+        if session is None:
+            session = self._getRequestSession(request, create=True)
+        if session is not None:
+            self._keepLogin(request, session, ticket, assertion)
+        else:
+            LOG.warning("CAS assertion validated but no session data could be created")
+        self._mapAssertionUser(assertion)
+        return assertion
+
+    def _keepLogin(self, request, session, ticket, assertion):
+        """Rotate the session, map the ticket to it and keep the assertion."""
+        session = self._rotateSession(request, session)
+        session_id = self._getSessionKey(session)
+        if session_id:
+            self._addSession(ticket, session_id)
+            # The user just re-authenticated against CAS, so a stale
+            # revocation must not follow them into the new session.
+            self._clearRevocation(session_id)
+        if self.useSession:
+            session.set(self.CAS_ASSERTION, assertion)
+            # the session keeps the login: the ticket can go
+            self._markTicketRedirect(request, ticket)
 
     def _identifierFromPrincipal(self, principal, identifier):
         meta = principal.meta or {}
@@ -730,12 +778,13 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             # back from EU Login to this page (no service URL set), or no EU
             # Login: nothing to log in to
             response.redirect(came_from, lock=1)
-            return ""
-        response.setCookie(SSO_COOKIE, "ecas", path="/")
-        response.setCookie(COOKIE_AUTH_COOKIE, "", path="/", expires=EXPIRED)
-        response.setCookie(CAME_FROM_COOKIE, came_from, path="/")
-        ask_level = str(ask_level).strip().lower() in ("1", "true", "on")
-        response.redirect(self.getLoginRedirectURL(ask_level=ask_level), lock=1)
+        else:
+            response.setCookie(SSO_COOKIE, "ecas", path="/")
+            response.setCookie(COOKIE_AUTH_COOKIE, "", path="/", expires=EXPIRED)
+            response.setCookie(CAME_FROM_COOKIE, came_from, path="/")
+            ask_level = str(ask_level).strip().lower() in ("1", "true", "on")
+            response.redirect(self.getLoginRedirectURL(ask_level=ask_level), lock=1)
+        # the page is the redirect, the body is empty
         return ""
 
     security.declarePublic("logout")
@@ -942,33 +991,14 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         raise ValueError("CAS proxy chain not allowed: %r" % (chain,))
 
     def _parse_validation_response(self, response):
-        root = ElementTree.fromstring(response)
-        success = None
-        failure = None
-        for element in root.iter():
-            if element.tag.endswith("authenticationSuccess"):
-                success = element
-                break
-            if element.tag.endswith("authenticationFailure"):
-                failure = element
+        success, failure = _validation_outcome(ElementTree.fromstring(response))
         if failure is not None:
             raise ValueError(
                 "CAS authentication failure: %s" % (failure.get("code") or "unknown")
             )
         if success is None:
             raise ValueError("CAS authentication response missing success element")
-        data = {}
-        for element in success.iter():
-            tag = element.tag.split("}")[-1]
-            if tag not in ("authenticationSuccess", "attributes") and element.text:
-                if tag in data:
-                    current = data[tag]
-                    if isinstance(current, list):
-                        current.append(element.text)
-                    else:
-                        data[tag] = [current, element.text]
-                else:
-                    data[tag] = element.text
+        data = _success_values(success)
         return data.get("user"), data, data.get("proxyGrantingTicket")
 
     def _validateAuthenticationLevel(self, attributes):
@@ -1058,8 +1088,8 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
             request = self.REQUEST
             url = request.get("ACTUAL_URL", request.get("URL", ""))
             query = request.get("QUERY_STRING", "")
-            service = _strip_ticket("%s?%s" % (url, query) if query else url)
-        return service if raw else service
+            service = _without_ticket(url, query)
+        return service
 
     def _markTicketRedirect(self, request, ticket):
         """After a login with a service ticket in the URL of a page a browser
@@ -1077,9 +1107,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         if not url:
             return
         query = request.get("QUERY_STRING", "")
-        request.set(
-            TICKET_REDIRECT, _strip_ticket("%s?%s" % (url, query) if query else url)
-        )
+        request.set(TICKET_REDIRECT, _without_ticket(url, query))
 
     def _loginMeetsMinimum(self, assertion):
         """Whether the login a session keeps is as strong as the minimum
@@ -1118,7 +1146,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
         if "login" in name or "logout" in name or name == LEVEL_REQUIRED_PAGE:
             return
         query = request.get("QUERY_STRING", "")
-        came_from = urlparse(_strip_ticket("%s?%s" % (url, query) if query else url))
+        came_from = urlparse(_without_ticket(url, query))
         came_from = urlunparse(("", "", came_from.path or "/", "", came_from.query, ""))
         # a path of this site only (not //host, which browsers read as one)
         from Products.Reportek.RepUtils import safe_redirect_url
@@ -1198,7 +1226,7 @@ class ReportekCASPlugin(BasePlugin, Cacheable):
 
     def invalidateOlderMapping(self, c_ecas_id, username):
         res = []
-        for ecas_id, user in list(self._ecas_id.items()):
+        for ecas_id, user in self._ecas_id.items():
             if ecas_id == c_ecas_id:
                 continue
             if is_email(username):

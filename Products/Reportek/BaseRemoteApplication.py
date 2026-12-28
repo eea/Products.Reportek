@@ -18,6 +18,48 @@ except ImportError:
 
 
 class BaseRemoteApplication(SimpleItem):
+    # the QA jobs of a workitem, as callApplication follows them up
+
+    @staticmethod
+    def _add_local_qa_results(local_qa, files_success, files_failed):
+        """Adds the local scripts, as "#script", to the succeeded and failed
+        {file name: "#job, #script"} dicts."""
+        for filename, scripts in local_qa.items():
+            success = ", ".join(
+                "#" + script for script, status in scripts.items() if status == "done"
+            )
+            fail = ", ".join(
+                "#" + script for script, status in scripts.items() if status != "done"
+            )
+            if success:
+                if filename in files_success:
+                    success = ", " + success
+                files_success[filename] = files_success.get(filename, "") + success
+            if fail:
+                if filename in files_failed:
+                    fail = ", " + fail
+                files_failed[filename] = files_failed.get(filename, "") + fail
+
+    @staticmethod
+    def _jobs_list(files):
+        """The HTML list items of a {file name: "#job, #script"} dict."""
+        return "".join(
+            f"<li>{jobs} for file {filename}</li>" for filename, jobs in files.items()
+        )
+
+    @staticmethod
+    def _jobs_state(jobs):
+        """(complete, failed) as 1 or 0: complete when there are jobs and all
+        have a result or have failed for good, failed when any did."""
+        complete = 1 if jobs else 0
+        failed = 0
+        for job in jobs.values():
+            if job["code"] == -2:
+                failed = 1
+            elif job["code"] != 1:
+                complete = 0
+        return complete, failed
+
     def ensure_text(self, value, encoding="utf-8"):
         """Return text for values received from remote services."""
         if value is None:
@@ -142,26 +184,29 @@ class BaseRemoteApplication(SimpleItem):
         for f in files:
             archive.setcurrentfile(f)
             f_name = envelope.cook_file_id(f)
-            if f_name:
-                if f_name.endswith(".html"):
-                    content = archive.read()
-                    preview = self.store_feedback_content(
-                        feedback_ob,
-                        content,
-                        CONTENT_TYPE_HTML,
-                        limit=FEEDBACKTEXT_LIMIT,
-                    )
-                    fb_status, fb_message = self.extract_metadata(
-                        string_content=preview
-                    )
-                    feedback_ob.feedback_status = fb_status
-                    if fb_status == "BLOCKER":
-                        wk.blocker = True
-                    if fb_status == "FAILED":
-                        wk.failure = True
-                    feedback_ob.message = fb_message
-                else:
-                    feedback_ob.manage_uploadFeedback(archive, filename=f_name)
+            if not f_name:
+                continue
+            if f_name.endswith(".html"):
+                self._html_feedback_text(feedback_ob, archive.read(), wk)
+            else:
+                feedback_ob.manage_uploadFeedback(archive, filename=f_name)
+
+    def _html_feedback_text(self, feedback_ob, content, wk):
+        """Store the HTML result as the feedback text, with the status and
+        message it gives; a blocker or a failure marks the workitem."""
+        preview = self.store_feedback_content(
+            feedback_ob,
+            content,
+            CONTENT_TYPE_HTML,
+            limit=FEEDBACKTEXT_LIMIT,
+        )
+        fb_status, fb_message = self.extract_metadata(string_content=preview)
+        feedback_ob.feedback_status = fb_status
+        if fb_status == "BLOCKER":
+            wk.blocker = True
+        if fb_status == "FAILED":
+            wk.failure = True
+        feedback_ob.message = fb_message
 
     def add_html_feedback(
         self, rfile, fb, wk, l_file_id, l_ret, job_id, restricted=False

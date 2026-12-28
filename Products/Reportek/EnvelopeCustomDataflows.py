@@ -76,6 +76,8 @@ EXTENDED_ESRI_EXTENSIONS = ["shp", "shx", "dbf", "prj", "xml", "shp.xml"]
 OPTIONAL_ESRI_EXTENSIONS = ["xml", "shp.xml"]
 ESRI_EXTRAEXTENSIONS = [".shp", ".shx", ".dbf", ".prj", ".xml"]
 AUDIT_DATE_FORMAT = "%d %b %Y %H:%M"
+# where the messages of an upload send the user back to
+ENVELOPE_PAGE = "./index_html"
 
 
 def invoke_conversion_service(server_name, method_name, url):
@@ -87,6 +89,21 @@ def invoke_conversion_service(server_name, method_name, url):
     ]:
         return method(url, "")
     return method(url)
+
+
+# the names of the UNS subscription filters (RDF names, not addresses)
+UNS_LOCALITY = "http://rod.eionet.europa.eu/schema.rdf#locality"  # NOSONAR
+UNS_OBLIGATION = "http://rod.eionet.europa.eu/schema.rdf#obligation"  # NOSONAR
+UNS_EVENT_TYPE = "http://rod.eionet.europa.eu/schema.rdf#event_type"  # NOSONAR
+
+
+def _uns_filter(country_name, obligation, event_type=""):
+    """The UNS subscription filter for the country and obligation, and the
+    event type when one is given."""
+    uns_filter = {UNS_LOCALITY: country_name, UNS_OBLIGATION: obligation}
+    if event_type:
+        uns_filter[UNS_EVENT_TYPE] = event_type
+    return uns_filter
 
 
 class EnvelopeCustomDataflows(Toolz):
@@ -1022,9 +1039,10 @@ class EnvelopeCustomDataflows(Toolz):
         else:
             return 0
 
-    security.declareProtected("Add Envelopes", "manage_addFMEConvFile")
+    # target of the manage_addfmeconvfile form
+    security.declareProtected("Add Envelopes", "manage_addFMEConvertibleFile")
 
-    def manage_addFMEConvFile(
+    def manage_addFMEConvertibleFile(
         self,
         file="",
         content_type="",
@@ -1098,31 +1116,13 @@ class EnvelopeCustomDataflows(Toolz):
             for w in self.getListOfWorkitems():
                 if w.actor != "openflow_engine" and w.actor not in actors:
                     actors.append(w.actor)
-            filters = []
             country_name = str(
                 engine.localities_dict().get(self.country, {"name": "Unknown"})["name"]
             )
-            for df in self.dataflow_uris:
-                if event_type:
-                    filters.append(
-                        {
-                            "http://rod.eionet.europa.eu/schema.rdf#locality": country_name,  # noqa
-                            "http://rod.eionet.europa.eu/schema.rdf#obligation": engine.getDataflowTitle(  # noqa
-                                df
-                            ),  # noqa
-                            "http://rod.eionet.europa.eu/schema.rdf#event_type": event_type,  # noqa
-                        }
-                    )  # noqa
-                else:
-                    filters.append(
-                        {
-                            "http://rod.eionet.europa.eu/schema.rdf#locality": country_name,  # noqa
-                            "http://rod.eionet.europa.eu/schema.rdf#obligation": engine.getDataflowTitle(  # noqa
-                                df
-                            ),
-                        }
-                    )  # noqa
-
+            filters = [
+                _uns_filter(country_name, engine.getDataflowTitle(df), event_type)
+                for df in self.dataflow_uris
+            ]
             engine.uns_subscribe_actors(actors, filters)
 
     security.declareProtected(change_envelopes, "uploadGISfiles")
@@ -1233,7 +1233,7 @@ class EnvelopeCustomDataflows(Toolz):
             if l_mess:
                 if REQUEST is not None:
                     return error_message(
-                        self, l_mess, action="./index_html", REQUEST=REQUEST
+                        self, l_mess, action=ENVELOPE_PAGE, REQUEST=REQUEST
                     )
                 else:
                     return 0
@@ -1247,7 +1247,7 @@ class EnvelopeCustomDataflows(Toolz):
                         """delivery to be correct and complete, a 'shp', """
                         """a 'shx', a 'prj', a 'dbf' and an XML file """
                         """should be present!""",
-                        action="./index_html",
+                        action=ENVELOPE_PAGE,
                         REQUEST=REQUEST,
                     )
                 else:
@@ -1257,7 +1257,7 @@ class EnvelopeCustomDataflows(Toolz):
             except zip_content.ZipUploadRefused as refused:
                 if REQUEST is not None:
                     return error_message(
-                        self, str(refused), action="./index_html", REQUEST=REQUEST
+                        self, str(refused), action=ENVELOPE_PAGE, REQUEST=REQUEST
                     )
                 return 0
             oids = []

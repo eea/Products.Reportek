@@ -112,6 +112,8 @@ __doc__ = """
 """
 
 logger = logging.getLogger("Reportek")
+# the user name Zope gives the user who is not logged in
+ANONYMOUS_USER = "Anonymous User"
 
 BDR_ROLE_AUDITOR = "Auditor"
 BDR_CLIENT_ROLES = ("ClientFG", "ClientODS", "ClientCARS", "ClientHDV")
@@ -257,6 +259,49 @@ def _zip_info(name):
     info.compress_type = ZIP_DEFLATED
     info.external_attr = 0o100600 << 16
     return info
+
+
+def _zip_envelope(outzd, env_ob, with_history):
+    """Add to the zip, in a folder named as the envelope's title, the
+    envelope's documents the user can view and its metadata, README and,
+    ``with_history``, history."""
+    from . import zip_content
+
+    env_name = env_ob.title
+    for doc in env_ob.objectValues(METATYPE_DOCUMENT):
+        if getSecurityManager().checkPermission(view, doc):
+            _zip_document(outzd, "%s/%s" % (env_name, str(doc.getId())), doc)
+    texts = [
+        ("metadata.txt", zip_content.get_metadata_content(env_ob)),
+        ("README.txt", zip_content.get_readme_content(env_ob)),
+    ]
+    if with_history:
+        texts.append(("history.txt", zip_content.get_history_content(env_ob)))
+    for name, content in texts:
+        if isinstance(content, str):
+            content = content.encode("utf-8")
+        outzd.writestr(_zip_info("%s/%s" % (env_name, name)), content)
+
+
+def _zip_document(outzd, name, doc):
+    """Add the file of ``doc`` to the zip as ``name``, as it is read."""
+    with doc.data_file.open() as doc_file:
+        with outzd.open(
+            _zip_info(name),
+            "w",
+            force_zip64=doc.data_file.size >= ZIP64_LIMIT,
+        ) as zip_entry:
+            for chunk in RepUtils.iter_file_data(doc_file):
+                zip_entry.write(chunk)
+
+
+def _picked_uris(form):
+    """The obligations picked in a lock form."""
+    return [
+        uri.strip()
+        for uri in RepUtils.utConvertToList(form.get("dataflow_uris", []))
+        if uri and uri.strip()
+    ]
 
 
 def _drop_empty_values(kwargs):
@@ -543,7 +588,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         """Which of a lock's messages the current user should be shown."""
         if getSecurityManager().checkPermission(view_management_screens, context):
             return "manager"
-        if getSecurityManager().getUser().getUserName() == "Anonymous User":
+        if getSecurityManager().getUser().getUserName() == ANONYMOUS_USER:
             return "anonymous"
         return "reporter"
 
@@ -1489,21 +1534,21 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
                 obj = eBrain.getObject()
                 if getSecurityManager().checkPermission("View", obj):
                     files = []
-                    for fileObj in obj.objectValues(METATYPE_DOCUMENT):
+                    for file_obj in obj.objectValues(METATYPE_DOCUMENT):
                         files.append(
                             {
-                                "filename": fileObj.id,
-                                "title": str(fileObj.absolute_url_path()),
+                                "filename": file_obj.id,
+                                "title": str(file_obj.absolute_url_path()),
                                 "url": (
-                                    str(fileObj.absolute_url_path())
+                                    str(file_obj.absolute_url_path())
                                     + "/manage_document"
                                 ),
                             }
                         )
 
                     accepted = True
-                    for fileObj in obj.objectValues("Report Feedback"):
-                        if fileObj.title in (
+                    for file_obj in obj.objectValues("Report Feedback"):
+                        if file_obj.title in (
                             "Data delivery was not acceptable",
                             "Non-acceptance of F-gas report",
                         ):
@@ -1793,8 +1838,6 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         Only the released envelopes the user can view are added, and their
         history only for logged in users, as on the envelope.
         """
-        from . import zip_content
-
         envelopes = RepUtils.utConvertToList(envelopes)
 
         if len(envelopes) == 0:
@@ -1803,7 +1846,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         # get envelopes
         env_objs = [self.unrestrictedTraverse(env, None) for env in envelopes]
         security_manager = getSecurityManager()
-        with_history = security_manager.getUser().getUserName() != "Anonymous User"
+        with_history = security_manager.getUser().getUserName() != ANONYMOUS_USER
 
         # The zip is built in a file that is removed when it is closed, with
         # the documents added as they are read. The file is the body of the
@@ -1814,43 +1857,12 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         try:
             with ZipFile(tmpfile, "w", ZIP_DEFLATED) as outzd:
                 for env_ob in env_objs:
-                    if env_ob is None or not security_manager.checkPermission(
-                        view, env_ob
+                    if (
+                        env_ob is not None
+                        and security_manager.checkPermission(view, env_ob)
+                        and env_ob.released
                     ):
-                        continue
-
-                    if env_ob.released:
-                        env_name = env_ob.title
-                        for doc in env_ob.objectValues(METATYPE_DOCUMENT):
-                            if getSecurityManager().checkPermission(view, doc):
-                                with doc.data_file.open() as doc_file:
-                                    with outzd.open(
-                                        _zip_info(
-                                            "%s/%s" % (env_name, str(doc.getId()))
-                                        ),
-                                        "w",
-                                        force_zip64=doc.data_file.size >= ZIP64_LIMIT,
-                                    ) as zip_entry:
-                                        for chunk in RepUtils.iter_file_data(doc_file):
-                                            zip_entry.write(chunk)
-
-                        texts = [
-                            ("metadata.txt", zip_content.get_metadata_content(env_ob)),
-                            ("README.txt", zip_content.get_readme_content(env_ob)),
-                        ]
-                        if with_history:
-                            texts.append(
-                                (
-                                    "history.txt",
-                                    zip_content.get_history_content(env_ob),
-                                )
-                            )
-                        for name, content in texts:
-                            if isinstance(content, str):
-                                content = content.encode("utf-8")
-                            outzd.writestr(
-                                _zip_info("%s/%s" % (env_name, name)), content
-                            )
+                        _zip_envelope(outzd, env_ob, with_history)
 
             size = tmpfile.seek(0, os.SEEK_END)
             tmpfile.seek(0)
@@ -2335,14 +2347,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         edit_uri instead of the picker, and there is only ever one.
         """
         editing = (form.get("edit_uri") or "").strip()
-        if editing:
-            uris = [editing]
-        else:
-            uris = [
-                uri.strip()
-                for uri in RepUtils.utConvertToList(form.get("dataflow_uris", []))
-                if uri and uri.strip()
-            ]
+        uris = [editing] if editing else _picked_uris(form)
         if not uris:
             return "Please select at least one obligation."
         fields = {
@@ -2357,41 +2362,56 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
             ],
         }
         if kind == "migrated":
-            target_url = form.get("target_url", "").strip()
-            if target_url and not self.safe_target_url(target_url):
-                return "The platform address has to start with http:// or https://."
-            fields["target_url"] = target_url
+            refused = self._migrated_lock_fields(form, fields)
         else:
-            try:
-                fields["open_from"] = self._parse_lock_date(form.get("open_from"))
-                fields["open_until"] = self._parse_lock_date(form.get("open_until"))
-            except ValueError as err:
-                return str(err)
-            if not fields["open_from"] and not fields["open_until"]:
-                return (
-                    "A reporting window needs at least one date. To close an"
-                    " obligation for good, flag it as migrated instead."
-                )
-            if fields["open_from"] and fields["open_until"]:
-                if fields["open_from"] > fields["open_until"]:
-                    return "The window has to open before it closes."
-            fields["strength"] = "soft" if form.get("strength") == "soft" else "hard"
-            fields["year_basis"] = (
-                "reportingdate"
-                if form.get("year_basis") == "reportingdate"
-                else "years"
-            )
-            try:
-                fields["reporting_year"] = int(form.get("reporting_year") or 0) or None
-            except ValueError:
-                return "The reporting year has to be a number."
-            if fields["strength"] == "soft" and not fields["reporting_year"]:
-                return "A soft lock needs the reporting year it lets through."
+            refused = self._window_lock_fields(form, fields)
+        if refused is not None:
+            return refused
         for uri in uris:
             self.set_lock(uri, **fields)
         if editing:
             return "Lock updated."
         return "Locked {} obligation(s).".format(len(uris))
+
+    def _migrated_lock_fields(self, form, fields):
+        """Add the platform address of a migrated lock to ``fields``; return
+        why the form is refused, if it is."""
+        target_url = form.get("target_url", "").strip()
+        if target_url and not self.safe_target_url(target_url):
+            return "The platform address has to start with http:// or https://."
+        fields["target_url"] = target_url
+        return None
+
+    def _window_lock_fields(self, form, fields):
+        """Add the window, strength and reporting year of a seasonal lock to
+        ``fields``; return why the form is refused, if it is."""
+        try:
+            fields["open_from"] = self._parse_lock_date(form.get("open_from"))
+            fields["open_until"] = self._parse_lock_date(form.get("open_until"))
+        except ValueError as err:
+            return str(err)
+        if not fields["open_from"] and not fields["open_until"]:
+            return (
+                "A reporting window needs at least one date. To close an"
+                " obligation for good, flag it as migrated instead."
+            )
+        if (
+            fields["open_from"]
+            and fields["open_until"]
+            and fields["open_from"] > fields["open_until"]
+        ):
+            return "The window has to open before it closes."
+        fields["strength"] = "soft" if form.get("strength") == "soft" else "hard"
+        fields["year_basis"] = (
+            "reportingdate" if form.get("year_basis") == "reportingdate" else "years"
+        )
+        try:
+            fields["reporting_year"] = int(form.get("reporting_year") or 0) or None
+        except ValueError:
+            return "The reporting year has to be a number."
+        if fields["strength"] == "soft" and not fields["reporting_year"]:
+            return "A soft lock needs the reporting year it lets through."
+        return None
 
     security.declareProtected(view_management_screens, "obligation_locks_table")
 
@@ -2515,7 +2535,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         """
         if not user_id:
             user_id = self.REQUEST["AUTHENTICATED_USER"].getUserName()
-            if user_id == "Anonymous User":
+            if user_id == ANONYMOUS_USER:
                 return 0
         # TODO: cache results for a few minutes
         try:
@@ -2540,7 +2560,7 @@ class ReportekEngine(Folder, Toolz, DataflowsManager, CountriesManager):
         # a web request always has its user; outside of a request, or in one made
         # by a script, there may be none (REQUEST is then a string or has no user)
         user = request.get("AUTHENTICATED_USER") if hasattr(request, "get") else None
-        if user is not None and user.getUserName() == "Anonymous User":
+        if user is not None and user.getUserName() == ANONYMOUS_USER:
             raise Unauthorized("You must log in to do this")
 
     security.declareProtected("View", "subscribeToUNS")

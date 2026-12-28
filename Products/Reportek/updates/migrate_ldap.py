@@ -95,7 +95,7 @@ def migrate(app):
     bind_dn = luf._binduid
     bind_pwd = luf._bindpwd  # betterleaks:allow (reads the LDAP plugin setting)
     users_base = luf.users_base
-    users_scope = luf.users_scope  # 2 = SUBTREE
+    users_scope = luf.users_scope  # 2 is SUBTREE
     groups_base = luf.groups_base
     groups_scope = luf.groups_scope
     login_attr = luf._login_attr

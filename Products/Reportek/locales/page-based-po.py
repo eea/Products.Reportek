@@ -80,9 +80,9 @@ def files_of(directory):
             yield real
 
 
-def play(po_header, bySrc):
+def play(po_header, by_src):
     print("\n".join(po_header))
-    for block in bySrc.values():
+    for block in by_src.values():
         print(block.getBlockText())
         # print block.msgidOrSrc
         # print block.msgidOrSrc_trimmed
@@ -91,14 +91,14 @@ def play(po_header, bySrc):
         #    print block.default_message_trimmed
 
 
-def process_html(html, po_header, bySrc):
+def process_html(html, po_header, by_src):
     text = codecs.open(html, "r", "utf-8").read()
     base_name = os.path.splitext(os.path.basename(html))[0]
     po = codecs.open(os.path.join(g_result_dir, base_name + ".po"), "w", "utf-8")
     po.write("\n".join(po_header))
     po.write("\n")
 
-    for key, block in bySrc.items():
+    for key, block in by_src.items():
         if block.foundInHtml(base_name):
             continue
         if key in text:
@@ -106,7 +106,7 @@ def process_html(html, po_header, bySrc):
             po.write("\n")
             # add all neighbours from the same source
             for neighbour in block.neighbours:
-                neighbourBlock = bySrc[neighbour]
+                neighbourBlock = by_src[neighbour]
                 if neighbourBlock.foundInHtml(base_name):
                     continue
                 po.write(neighbourBlock.getBlockText())
@@ -142,9 +142,9 @@ if __name__ == "__main__":
     from poParsing import po_load
 
     po_header = []
-    bySrc = {}
-    po_load(main_po, poHeader=po_header, bySrc=bySrc)
-    # play(po_header, bySrc)
+    by_src = {}
+    po_load(main_po, po_header_list=po_header, by_src=by_src)
+    # play(po_header, by_src)
 
     for f in files_of(html_dir):
-        process_html(f, po_header, bySrc)
+        process_html(f, po_header, by_src)

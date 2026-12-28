@@ -618,6 +618,8 @@ class SafeToCompileTest(unittest.TestCase):
             '<p xmlns:z="%s z:content="%s">a</p>' % (TAL, X),
             '<p xmlns:z = "%s" z:content="%s">a</p>' % (TAL, X),
             '<p XMLNS:z="%s" z:content="%s">a</p>' % (TAL, X),
+            # a quote that never closes: no value can be read at all
+            f'<p xmlns:z="{TAL}>a</p>',
         ):
             self.assertFalse(self.check(html), html)
 

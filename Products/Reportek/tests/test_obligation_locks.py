@@ -427,6 +427,53 @@ class MigratedObligationsTestCase(BaseTest):
         self.post(remove="Reopen selected", uris=[BASEL, LCP])
         self.assertEqual(dict(self.engine.locks), {})
 
+    def refused_window(self, message, **fields):
+        form = {
+            "dataflow_uris": [BASEL],
+            "open_from": "2027-02-01",
+            "open_until": "2027-05-31",
+            **fields,
+        }
+        self.assertEqual(self.engine._add_lock_from_form(form, "seasonal"), message)
+        self.assertEqual(dict(self.engine.locks), {})
+
+    def test_a_lock_needs_an_obligation(self):
+        self.refused_window(
+            "Please select at least one obligation.", dataflow_uris=["", "  "]
+        )
+
+    def test_a_window_date_that_is_not_a_date_is_refused(self):
+        self.refused_window("'next spring' is not a date", open_until="next spring")
+
+    def test_a_window_that_closes_before_it_opens_is_refused(self):
+        self.refused_window(
+            "The window has to open before it closes.",
+            open_from="2027-06-01",
+            open_until="2027-05-31",
+        )
+
+    def test_the_reporting_year_has_to_be_a_number(self):
+        self.refused_window(
+            "The reporting year has to be a number.", reporting_year="twenty"
+        )
+
+    def test_a_soft_lock_needs_its_reporting_year(self):
+        self.refused_window(
+            "A soft lock needs the reporting year it lets through.",
+            strength="soft",
+            reporting_year="",
+        )
+
+    def test_a_window_with_one_date_is_set(self):
+        message = self.engine._add_lock_from_form(
+            {"dataflow_uris": [BASEL, " "], "open_until": "2027/05/31"}, "seasonal"
+        )
+        self.assertEqual(message, "Locked 1 obligation(s).")
+        lock = self.engine.locks[BASEL]
+        self.assertIsNone(lock["open_from"])
+        self.assertEqual(lock["strength"], "hard")
+        self.assertEqual(lock["year_basis"], "years")
+
     def test_add_envelope_form_explains_the_migration(self):
         self.login()
         self.engine.set_lock(

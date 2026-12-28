@@ -112,7 +112,6 @@ def save_xml(old_xml, new_xml):
 
 def migrate_fgases_xml(app):
     for xml in ALL_XML_LIST:
-        xml_filename = xml.split("/")[-1]
         try:
             xml_file = app.unrestrictedTraverse(xml)
         except Exception:

@@ -10,7 +10,6 @@ import transaction
 from Products.Reportek.config import DEPLOYMENT_CDR
 from Products.Reportek.config import DEPLOYMENT_MDR
 from Products.Reportek.config import DEPLOYMENT_BDR
-from Products.Reportek.constants import ENGINE_ID
 from Products.Reportek.updates import MigrationBase
 
 logger = logging.getLogger(__name__)
@@ -32,7 +31,6 @@ def log_msg(msg, level="INFO"):
 
 
 def hash_it(app):
-    engine = app.unrestrictedTraverse("/" + ENGINE_ID)
     catalog = app.unrestrictedTraverse("Catalog")
     query = {
         "meta_type": "Report Document",

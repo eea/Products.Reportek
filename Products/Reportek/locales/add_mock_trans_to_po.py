@@ -23,17 +23,17 @@ if __name__ == "__main__":
     out_po = codecs.open(po_file + ".out", "w", "utf-8")
 
     po_header = []
-    byMsgid = {}
-    po_load(po_file, poHeader=po_header, byMsgid=byMsgid)
+    by_msgid = {}
+    po_load(po_file, po_header_list=po_header, by_msgid=by_msgid)
 
     # add header to output file
     out_po.write("\n".join(po_header))
     out_po.write("\n")
-    for key, block in byMsgid.items():
+    for key, block in by_msgid.items():
         if not block.translated:
             # block.replaceTranslation("__translated__"
             # + block.srcMsg.strip('"') + "__translated__")
-            block.replaceTranslationPreserveVars()
+            block.replace_translation_preserve_vars()
         out_po.write(block.getBlockText())
         out_po.write("\n")
 

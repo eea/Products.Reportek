@@ -4,6 +4,7 @@ from Products.Five import BrowserView
 
 from AccessControl.Permissions import change_permissions
 from Products.Reportek.permissions import add_collections, change_collections
+from Products.Reportek.constants import CONTENT_TYPE_JSON
 
 from .csrf import protect
 from .organisations import (
@@ -22,7 +23,7 @@ class OrgCollections(BrowserView):
         """The answer to a request that is not a POST, or None for a POST."""
         if self.request.method == "POST":
             return None
-        self.request.RESPONSE.setHeader("Content-Type", "application/json")
+        self.request.RESPONSE.setHeader("Content-Type", CONTENT_TYPE_JSON)
         self.request.RESPONSE.setStatus(405)
         self.request.RESPONSE.setHeader("Allow", "POST")
         return json.dumps(answer)
@@ -33,7 +34,7 @@ class OrgCollections(BrowserView):
         if refused:
             return refused
         protect(self.request)
-        self.request.RESPONSE.setHeader("Content-Type", "application/json")
+        self.request.RESPONSE.setHeader("Content-Type", CONTENT_TYPE_JSON)
         country_code = self.request.form.get("country_code")
         obligation_folder_name = self.request.form.get("obligation_folder_name")
         account_uid = self.request.form.get("account_uid")
@@ -86,7 +87,7 @@ class OrgCollections(BrowserView):
         if refused:
             return refused
         protect(self.request)
-        self.request.RESPONSE.setHeader("Content-Type", "application/json")
+        self.request.RESPONSE.setHeader("Content-Type", CONTENT_TYPE_JSON)
         updated = False
         COUNTRY_TO_FOLDER = {
             "uk": "gb",

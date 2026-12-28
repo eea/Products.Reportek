@@ -9,7 +9,7 @@ from Products.Reportek.caching.utils import (
     notModified,
     parseDateTime,
     setCacheHeaders,
-    visibleToRole,
+    visible_to_role,
 )
 from zope.component import adapter
 from zope.interface import Interface, implementer, provider
@@ -125,7 +125,7 @@ class BaseCaching(object):
         # Check if the content can be cached in shared caches
         public = True
         if proxyCache:
-            public = public and visibleToRole(self.published, role="Anonymous")
+            public = public and visible_to_role(self.published, role="Anonymous")
 
         if proxyCache and not public:
             # This is private so keep it out of both shared and browser caches

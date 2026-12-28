@@ -1,5 +1,7 @@
 // Run the whole suite in a throw-away container with REPORTEK_DEPLOYMENT set,
 // since some code (and tests) only behave as CDR or BDR when it is.
+// python-cas (the bdr-cas extra, the versions of the BDR image) is installed
+// so that the EU Login tests run instead of being skipped.
 def runTests(String deployment) {
   node(label: 'docker') {
     def container = "${env.BUILD_TAG}-base-z5-tests-${deployment.toLowerCase()}"
@@ -17,7 +19,7 @@ def runTests(String deployment) {
                 -e GIT_CHANGE_ID="${CHANGE_ID}" \
                 -e REPORTEK_DEPLOYMENT="${DEPLOYMENT}" \
                 eeacms/reportek-base-dr:latest \
-                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && /docker-entrypoint.sh tests"
+                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && /docker-entrypoint.sh tests"
         '''
       }
     } finally {
@@ -171,7 +173,7 @@ pipeline {
                                 -e GIT_BRANCH="${BRANCH_NAME}" \
                                 -e GIT_CHANGE_ID="${CHANGE_ID}" \
                                 eeacms/reportek-base-dr:latest \
-                                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && bash /opt/zope/src/Products.Reportek/extras/coverage-all.sh"
+                                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && bash /opt/zope/src/Products.Reportek/extras/coverage-all.sh"
                             mkdir -p xunit-reports/CDR xunit-reports/BDR
                             docker cp "${CONTAINER_NAME}:/opt/zope/src/${GIT_NAME}/xunit-CDR/testreports/." xunit-reports/CDR/ || true
                             docker cp "${CONTAINER_NAME}:/opt/zope/src/${GIT_NAME}/xunit-BDR/testreports/." xunit-reports/BDR/ || true
@@ -223,8 +225,10 @@ pipeline {
             withSonarQubeEnv('Sonarqube') {
                 // make sure you have the same path to the code as in the coverage report
                  sh '''sed -i "s|/opt/zope/src/$GIT_NAME|$(pwd)|g" coverage.xml'''
-                // run sonar scanner
-                sh "export PATH=$PATH:${scannerHome}/bin:${nodeJS}/bin; sonar-scanner -Dsonar.python.coverage.reportPaths=coverage.xml -Dsonar.sources=./Products/  -Dsonar.projectKey=$GIT_NAME -Dsonar.projectName=$GIT_NAME -Dsonar.branch.name=$BRANCH_NAME"
+                // run sonar scanner; no coverage asked of the one-off update
+                // scripts, the translation tools and the cron scripts
+                // the Eionet site styles (www/static/eionet) are not analysed
+                sh "export PATH=$PATH:${scannerHome}/bin:${nodeJS}/bin; sonar-scanner -Dsonar.python.coverage.reportPaths=coverage.xml -Dsonar.sources=./Products/ -Dsonar.coverage.exclusions=**/updates/**,**/locales/**,**/scripts/** -Dsonar.exclusions=**/www/static/eionet/** -Dsonar.projectKey=$GIT_NAME -Dsonar.projectName=$GIT_NAME -Dsonar.branch.name=$BRANCH_NAME"
                 sh '''try=2; while [ \$try -gt 0 ]; do curl -s -XPOST -u "${SONAR_AUTH_TOKEN}:" "${SONAR_HOST_URL}api/project_tags/set?project=${GIT_NAME}-${BRANCH_NAME}&tags=${SONARQUBE_TAGS},${BRANCH_NAME}" > set_tags_result; if [ \$(grep -ic error set_tags_result ) -eq 0 ]; then try=0; else cat set_tags_result; echo "... Will retry"; sleep 60; try=\$(( \$try - 1 )); fi; done'''
             }
           }

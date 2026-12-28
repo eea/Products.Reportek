@@ -42,7 +42,7 @@ class Expression(Persistent):
 InitializeClass(Expression)
 
 
-def exprNamespace(instance, workitem=None, activity=None, process=None, openflow=None):
+def expr_namespace(instance, workitem=None, activity=None, process=None, openflow=None):
     c = {
         "instance": instance,
         "workitem": workitem,

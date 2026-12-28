@@ -20,8 +20,6 @@
 
 #     $Id$
 
-import base64
-import json
 import logging
 import re
 import xmlrpc.client
@@ -42,7 +40,7 @@ from Products.Reportek.config import (
 from Products.Reportek.Converter import validate_file_url
 from Products.Reportek.exceptions import LocalConversionException
 
-from . import Converter, constants
+from . import Converter, RepUtils, constants
 
 __doc__ = """
 The Converters is used to make different type of conversions of the Report
@@ -301,7 +299,6 @@ class Converters(Folder):
         file_url="",
         converter_id="",
         source="",
-        ajax_call=None,
         REQUEST=None,
     ):
         """ """
@@ -318,17 +315,11 @@ class Converters(Folder):
             for conv in self._get_local_converters():
                 if conv.id == converter_id:
                     result = conv(file_url, converter_id)
-                    if ajax_call:
-                        if "image" in result.content_type:
-                            data = base64.b64encode(result.content)
-                        json_data = {
-                            "mime_type": result.content_type,
-                            "content": data,
-                        }
-                        REQUEST.RESPONSE.setHeader("Content-Type", "application/json")
-                        return json.dumps(json_data)
-                    self.REQUEST.RESPONSE.setStatus(result.status_code, result.reason)
-                    self.REQUEST.RESPONSE.setHeader("Content-Type", result.content_type)
+                    response = self.REQUEST.RESPONSE
+                    response.setStatus(result.status_code, result.reason)
+                    response.setHeader("Content-Type", result.content_type)
+                    # made from an uploaded file: shown like the stored files
+                    RepUtils.set_file_security_headers(response, result.content_type)
                     return result.content
 
         if source == "remote":

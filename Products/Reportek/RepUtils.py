@@ -512,23 +512,6 @@ def extractURLs(s):
     return re.findall("(?P<url>http[s]?://[-_&;,?:~=%#+/.0-9a-zA-Z]+)", s)
 
 
-class TmpFile:
-    def __init__(self, data):
-        self.fname = tempfile.mktemp()
-        if isinstance(data, str):
-            data = data.encode("utf-8")
-        with open(self.fname, "w+b") as f:
-            f.write(data)
-
-    def __str__(self):
-        return self.fname
-
-    __repr__ = __str__
-
-    def __del__(self):
-        os.unlink(self.fname)
-
-
 def temporary_named_copy(source_file):
     tmp_file = tempfile.NamedTemporaryFile()
     for chunk in iter_file_data(source_file):

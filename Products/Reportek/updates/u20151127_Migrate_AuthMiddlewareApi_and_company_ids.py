@@ -15,9 +15,9 @@ APPLIES_TO = [DEPLOYMENT_BDR]
 
 def migrate_AuthMiddleWareApi(app):
     engine = app.unrestrictedTraverse("/ReportekEngine")
-    authMiddlewareApi = getattr(engine, "_authMiddlewareApi", None)
-    if authMiddlewareApi:
-        lockedDownCollections = authMiddlewareApi.lockedDownCollections
+    auth_middleware_api = getattr(engine, "_authMiddlewareApi", None)
+    if auth_middleware_api:
+        lockedDownCollections = auth_middleware_api.lockedDownCollections
         authMiddleware = engine.authMiddleware
         authMiddleware.lockedDownCollections = lockedDownCollections
         del engine._authMiddlewareApi

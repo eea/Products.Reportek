@@ -54,9 +54,9 @@ STALE_ECAS_PLUGIN_IDS = ("eionetCas",)
 
 def _interface_map():
     names = DEFAULT_INTERFACES + ["ICredentialsUpdatePlugin"]
-    return dict(
-        (name, getattr(pas_ifaces, name)) for name in names if hasattr(pas_ifaces, name)
-    )
+    return {
+        name: getattr(pas_ifaces, name) for name in names if hasattr(pas_ifaces, name)
+    }
 
 
 PLUGIN_ID_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
@@ -148,7 +148,7 @@ def _activate(acl_users, plugin_id, interface_names):
 
 
 def _set_plugin_properties(plugin, properties, export_data=None):
-    skip = set(["id", "title"])
+    skip = {"id", "title"}
     legacy_class = (export_data or {}).get("class", "")
     for key, value in sorted((properties or {}).items()):
         if key in skip:
@@ -302,7 +302,7 @@ def main(app):
     parser.add_argument("--no-replace", dest="replace", action="store_false")
     # zconsole preserves its own argv ("run zope.conf script.py ...") when it
     # execs the script, so ignore unknown zconsole arguments here.
-    args, unknown = parser.parse_known_args()
+    args, _ = parser.parse_known_args()
 
     result = update(
         app,

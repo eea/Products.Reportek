@@ -135,8 +135,9 @@ class RedirectTest(unittest.TestCase):
 
     def test_sent_to_the_page_before_it_is_published(self):
         with patch("Products.Reportek.ReportekCASPlugin.transaction") as tm:
+            event = self.event(PAGE + "?a=1")
             with self.assertRaises(Redirect) as raised:
-                redirect_without_ticket(self.event(PAGE + "?a=1"))
+                redirect_without_ticket(event)
         self.assertEqual(raised.exception.headers["Location"], PAGE + "?a=1")
         # what the login wrote is kept, the redirect aborts
         tm.commit.assert_called_once_with()

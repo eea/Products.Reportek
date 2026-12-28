@@ -601,6 +601,7 @@ class EnvelopesAPI(BrowserView):
                         return True
                 elif afilter_v.upper() != str(default_props.get(afilter)).upper():
                     return True
+        return False
 
     def get_wk_date(self, wk_brain):
         """Return the end time of workitem from the workitem's

@@ -243,27 +243,36 @@ class ReportekCatalog(ZCatalog):
     ):
         # Wraps the object with workflow and accessibility
         # information just before cataloging.
-        if IIndexableObject.providedBy(obj):
-            w = obj
-        else:
-            w = queryMultiAdapter((obj, self), IIndexableObject)
-            if w is None:
-                # BBB
-                w = IndexableObjectWrapper(obj, self)
+        w = self._indexable(obj)
         try:
             ZCatalog.catalog_object(self, w, uid, idxs, update_metadata, pghandler)
         except TypeError as e:
             if "not supported between" in str(e):
                 log.exception("catalog_object TypeError for uid=%s", uid)
-                for idx_name in idxs or self._catalog.indexes:
-                    try:
-                        val = getattr(w, idx_name, None)
-                        if callable(val):
-                            val = val()
-                        log.error("  %s: %r (%s)", idx_name, val, type(val).__name__)
-                    except Exception:
-                        log.exception("  %s: ERROR", idx_name)
+                self._log_index_values(w, idxs)
             raise
+
+    def _indexable(self, obj):
+        """The object, wrapped for indexing unless it is indexable."""
+        if IIndexableObject.providedBy(obj):
+            return obj
+        w = queryMultiAdapter((obj, self), IIndexableObject)
+        if w is None:
+            # BBB
+            w = IndexableObjectWrapper(obj, self)
+        return w
+
+    def _log_index_values(self, w, idxs):
+        """Log the value of each index (of ``idxs``, or all), to find the
+        one whose values cannot be compared."""
+        for idx_name in idxs or self._catalog.indexes:
+            try:
+                val = getattr(w, idx_name, None)
+                if callable(val):
+                    val = val()
+                log.error("  %s: %r (%s)", idx_name, val, type(val).__name__)
+            except Exception:
+                log.exception("  %s: ERROR", idx_name)
 
     @security.private
     def indexObject(self, object):

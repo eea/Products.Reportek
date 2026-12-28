@@ -242,11 +242,8 @@ class RemoteApplication(BaseRemoteApplication):
         # for this operation
         l_wk_prop = getattr(l_workitem, self.app_name)
 
-        # test if analyze should be called
-        if l_wk_prop["analyze"]["code"] == 0:
-            self.__analyzeDocuments(workitem_id, l_dict)
-        # see if it's any point to go on
-        elif l_wk_prop["analyze"]["code"] == -2 and self._local_scripts_done(
+        # no point to go on: the analysis failed and the local scripts are done
+        if l_wk_prop["analyze"]["code"] == -2 and self._local_scripts_done(
             l_wk_prop.get("localQA")
         ):
             l_workitem.failure = True
@@ -254,98 +251,64 @@ class RemoteApplication(BaseRemoteApplication):
                 REQUEST.set("RemoteApplicationSucceded", 0)
                 REQUEST.set("actor", "openflow_engine")
             self.__finishApplication(workitem_id, REQUEST)
-            return 1
+        else:
+            # test if analyze should be called
+            if l_wk_prop["analyze"]["code"] == 0:
+                self.__analyzeDocuments(workitem_id, l_dict)
+            self._follow_up_jobs(workitem_id, l_workitem, l_wk_prop, REQUEST)
+        # the body of triggerApplication's response
+        return 1
 
+    security.declarePrivate("_follow_up_jobs")
+
+    def _follow_up_jobs(self, workitem_id, l_workitem, l_wk_prop, REQUEST):
+        """Runs the local scripts, gets the results of the jobs that are due,
+        logs them and finishes the application when all jobs are done."""
         self.runAutomaticLocalApps(l_workitem)
-        # test if getResult should be called
-        l_files_success = {}
-        l_files_failed = {}
-        for l_jobID, l_job_details in list(l_wk_prop["getResult"].items()):
-            if l_job_details["code"] == 0 and l_job_details["next_run"].lessThanEqualTo(
-                DateTime()
-            ):
-                l_ret_step2 = self.__getResult4XQueryServiceJob(workitem_id, l_jobID)
-                l_fn = l_job_details["fileURL"].split("/")[-1]
-                if l_ret_step2[l_jobID]["code"] == 1:
-                    if l_fn in l_files_success:
-                        l_files_success[l_fn] += ", #%s" % l_jobID
-                    else:
-                        l_files_success[l_fn] = "#%s" % l_jobID
-                else:
-                    if l_fn in l_files_failed:
-                        l_files_failed[l_fn] += ", #%s" % l_jobID
-                    else:
-                        l_files_failed[l_fn] = "#%s" % l_jobID
-        # log the results from local QA
-        for filename, scripts in list(l_wk_prop["localQA"].items()):
-            success = []
-            fail = []
-            for script, status in list(scripts.items()):
-                if status == "done":
-                    success.append("#" + script)
-                else:
-                    fail.append("#" + script)
-            success = ", ".join(success)
-            fail = ", ".join(fail)
-            # if we have some stuff logged from above
-            if filename in l_files_success and success:
-                success = ", " + success
-            if filename in l_files_failed and fail:
-                fail = ", " + fail
-            if success:
-                l_files_success[filename] = l_files_success.get(filename, "") + success
-            if fail:
-                l_files_failed[filename] = l_files_failed.get(filename, "") + fail
-
-        # write to log the list of file that succeded
+        l_files_success, l_files_failed = self._get_due_results(
+            workitem_id, l_wk_prop["getResult"]
+        )
+        self._add_local_qa_results(
+            l_wk_prop["localQA"], l_files_success, l_files_failed
+        )
         if l_files_success:
-            l_filenames_jobs = ""
-            for x in list(l_files_success.keys()):
-                l_filenames_jobs += "<li>%s for file %s</li>" % (
-                    l_files_success[x],
-                    x,
-                )
             l_workitem.addEvent(
-                "%s job(s) completed: <ul>%s</ul>" % (self.app_name, l_filenames_jobs)
+                "%s job(s) completed: <ul>%s</ul>"
+                % (self.app_name, self._jobs_list(l_files_success))
             )
-        # Check if the application has done its job
-        l_complete = 1
-        l_failed = 0
-
-        # Retry if we have no getResult
-        if not l_wk_prop["getResult"]:
-            l_complete = 0
-
-        for l_jobID, l_job_details in list(l_wk_prop["getResult"].items()):
-            # result retrieved
-            if l_job_details["code"] == 1:
-                pass
-            # error of some kind
-            elif l_job_details["code"] == -2:
-                l_failed = 1
-            # needs to run again, do not complete
-            else:
-                l_complete = 0
-
+        l_complete, l_failed = self._jobs_state(l_wk_prop["getResult"])
         if l_complete:
-            # write to log the list of file that failed
             if l_files_failed:
-                l_filenames_jobs = ""
-                for x in list(l_files_failed.keys()):
-                    l_filenames_jobs += "<li>%s for file %s</li>" % (
-                        l_files_failed[x],
-                        x,
-                    )
                 l_workitem.addEvent(
                     "Giving up on %s job(s): <ul>%s</ul>"
-                    % (self.app_name, l_filenames_jobs)
+                    % (self.app_name, self._jobs_list(l_files_failed))
                 )
                 l_workitem.failure = True
             if REQUEST is not None:
                 REQUEST.set("RemoteApplicationSucceded", 1 - l_failed)
                 REQUEST.set("actor", "openflow_engine")
             self.__finishApplication(workitem_id, REQUEST)
-        return 1
+
+    def _get_due_results(self, workitem_id, jobs):
+        """Gets the results of the jobs that are due. Returns two dicts,
+        succeeded and failed, of {file name: "#job, #job"}."""
+        l_files_success = {}
+        l_files_failed = {}
+        for l_job_id, l_job_details in list(jobs.items()):
+            if l_job_details["code"] == 0 and l_job_details["next_run"].lessThanEqualTo(
+                DateTime()
+            ):
+                l_ret_step2 = self.__getResult4XQueryServiceJob(workitem_id, l_job_id)
+                l_fn = l_job_details["fileURL"].split("/")[-1]
+                if l_ret_step2[l_job_id]["code"] == 1:
+                    files = l_files_success
+                else:
+                    files = l_files_failed
+                if l_fn in files:
+                    files[l_fn] += ", #%s" % l_job_id
+                else:
+                    files[l_fn] = "#%s" % l_job_id
+        return l_files_success, l_files_failed
 
     def runAutomaticLocalApps(self, workitem):
         """Record the envelope's XML files in the workitem's localQA status.
@@ -363,7 +326,8 @@ class RemoteApplication(BaseRemoteApplication):
             wk_status["localQA"] = {}
         localQA = wk_status["localQA"]
         changed = False
-        for scripts in list(localQA.values()):
+        for scripts in localQA.values():
+            # a copy: the loop deletes from it
             for script_id, status in list(scripts.items()):
                 if status != "done":
                     del scripts[script_id]
@@ -453,7 +417,7 @@ class RemoteApplication(BaseRemoteApplication):
             self.__manageAutomaticProperty(
                 p_workitem_id=p_workitem_id,
                 p_analyze={"code": 1},
-                p_getResult=l_getResult,
+                p_get_result=l_getResult,
             )
             # Write in the envelope's log which files were sent to be analyzed
             # and their QA jobs
@@ -607,7 +571,7 @@ class RemoteApplication(BaseRemoteApplication):
                         }
                         self.__manageAutomaticProperty(
                             p_workitem_id=p_workitem_id,
-                            p_getResult=l_getResultDict,
+                            p_get_result=l_getResultDict,
                         )
                 else:
                     if l_file_id == "xml":
@@ -676,7 +640,7 @@ class RemoteApplication(BaseRemoteApplication):
                         }
                         self.__manageAutomaticProperty(
                             p_workitem_id=p_workitem_id,
-                            p_getResult=l_getResultDict,
+                            p_get_result=l_getResultDict,
                         )
                     except ConflictError as err:
                         # we need to raise this so that it can be retried
@@ -698,7 +662,7 @@ class RemoteApplication(BaseRemoteApplication):
                         raise err
             # not ready
             elif l_ret["CODE"] == "1":
-                l_nRetries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
+                l_retries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
                 retry = (
                     self.retryJobFrequency
                     if getattr(self, "retryJobFrequency", None)
@@ -707,11 +671,11 @@ class RemoteApplication(BaseRemoteApplication):
                 next_run = DateTime(
                     int(l_wk_prop["getResult"][p_jobID]["next_run"]) + int(retry)
                 )
-                if l_nRetries > 0:
+                if l_retries > 0:
                     l_getResultDict = {
                         p_jobID: {
                             "code": 0,
-                            "retries_left": l_nRetries - 1,
+                            "retries_left": l_retries - 1,
                             "last_error": l_ret["VALUE"],
                             "next_run": next_run,
                             "debug": {
@@ -726,7 +690,7 @@ class RemoteApplication(BaseRemoteApplication):
                     }
                     self.__manageAutomaticProperty(
                         p_workitem_id=p_workitem_id,
-                        p_getResult=l_getResultDict,
+                        p_get_result=l_getResultDict,
                     )
                 else:
                     l_workitem.addEvent(
@@ -749,7 +713,7 @@ class RemoteApplication(BaseRemoteApplication):
                     }
                     self.__manageAutomaticProperty(
                         p_workitem_id=p_workitem_id,
-                        p_getResult=l_getResultDict,
+                        p_get_result=l_getResultDict,
                     )
             # error, do not retry
             else:
@@ -770,20 +734,20 @@ class RemoteApplication(BaseRemoteApplication):
                     }
                 }
                 self.__manageAutomaticProperty(
-                    p_workitem_id=p_workitem_id, p_getResult=l_getResultDict
+                    p_workitem_id=p_workitem_id, p_get_result=l_getResultDict
                 )
 
         # An XML-RPC fault package - retry later
         # The agreed errors from the XQuery service are embedded
         # in this error type
         except (xmlrpc.client.Fault, xmlrpc.client.ProtocolError) as l_err:
-            l_nRetries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
+            l_retries = int(l_wk_prop["getResult"][p_jobID]["retries_left"])
             retry = (
                 self.retryJobFrequency
                 if getattr(self, "retryJobFrequency", None)
                 else self.retryFrequency
             )
-            if l_nRetries == 0:
+            if l_retries == 0:
                 l_workitem.addEvent(
                     "Error in the %s, job #%s for file %s: %s"
                     % (self.app_name, p_jobID, l_file_id, str(l_err))
@@ -791,7 +755,7 @@ class RemoteApplication(BaseRemoteApplication):
                 l_workitem.failure = True
                 l_getResultDict = {p_jobID: {"code": -2, "last_error": str(l_err)}}
                 self.__manageAutomaticProperty(
-                    p_workitem_id=p_workitem_id, p_getResult=l_getResultDict
+                    p_workitem_id=p_workitem_id, p_get_result=l_getResultDict
                 )
             else:
                 next_run = DateTime(
@@ -802,12 +766,12 @@ class RemoteApplication(BaseRemoteApplication):
                     p_jobID: {
                         "code": 0,
                         "last_error": err,
-                        "retries_left": l_nRetries - 1,
+                        "retries_left": l_retries - 1,
                         "next_run": next_run,
                     }
                 }
                 self.__manageAutomaticProperty(
-                    p_workitem_id=p_workitem_id, p_getResult=l_getResultDict
+                    p_workitem_id=p_workitem_id, p_get_result=l_getResultDict
                 )
         # Fatal error - do not retry
         except Exception as err:
@@ -819,7 +783,7 @@ class RemoteApplication(BaseRemoteApplication):
             l_workitem.failure = True
             l_getResultDict = {p_jobID: {"code": -2, "last_error": str(err)}}
             self.__manageAutomaticProperty(
-                p_workitem_id=p_workitem_id, p_getResult=l_getResultDict
+                p_workitem_id=p_workitem_id, p_get_result=l_getResultDict
             )
 
         return l_getResultDict
@@ -842,7 +806,7 @@ class RemoteApplication(BaseRemoteApplication):
 
         l_wk_prop["getResult"] = {}
 
-    def __manageAutomaticProperty(self, p_workitem_id, p_analyze={}, p_getResult={}):
+    def __manageAutomaticProperty(self, p_workitem_id, p_analyze={}, p_get_result={}):
         """
         The instance data for the RemoteApplication is stored in the workitem
         as an additional property - app_name - contaning a dictionary like:
@@ -868,7 +832,7 @@ class RemoteApplication(BaseRemoteApplication):
         for l_key in list(p_analyze.keys()):
             l_qa["analyze"][l_key] = p_analyze[l_key]
 
-        for l_job, l_value in list(p_getResult.items()):
+        for l_job, l_value in list(p_get_result.items()):
             if l_job not in l_qa["getResult"]:
                 l_qa["getResult"][l_job] = {}
             l_qa["getResult"][l_job].update(l_value)

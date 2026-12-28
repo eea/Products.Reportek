@@ -921,7 +921,7 @@ class SelectionTest(SelectionBase):
         self.assertEqual(members, {"ok.txt": True, "bz.txt": False, "big.txt": True})
         with patch.object(Document, "ZIP_MEMBER_MAX_SIZE", 5):
             members = {m["name"]: m["selectable"] for m in doc.get_zip_members()}
-        self.assertEqual(members["big.txt"], False)
+        self.assertIs(members["big.txt"], False)
 
 
 class SelectionRefusedTest(SelectionBase):
@@ -993,6 +993,63 @@ class SelectionRefusedTest(SelectionBase):
         )
         self.refused(doc, ["a"], NotFound)
         self.assertEqual(self.opened, [])
+
+    def refused_with(self, doc, names, error, message):
+        with self.assertRaises(error) as raised:
+            self.select(doc, names)
+        self.assertIn(message, str(raised.exception))
+
+    def test_a_folder_among_the_files_is_not_found(self):
+        doc = self.document(
+            make_mixed_zip([("d/", b"", zipfile.ZIP_STORED), ("a", b"x", 0)])
+        )
+        self.refused_with(doc, ["a", "d/"], NotFound, Document.NO_FILE_IN_ZIP)
+        self.assertTrue(self.opened[0].closed)
+
+    def test_an_encrypted_file_among_the_files_is_refused(self):
+        doc = self.document(
+            make_zip([("s.txt", b"x"), ("a", b"y")], encrypted=("s.txt",))
+        )
+        self.refused_with(doc, ["a", "s.txt"], BadRequest, "encrypted")
+        self.assertTrue(self.opened[0].closed)
+
+    def test_a_file_too_big_among_the_files_is_refused(self):
+        doc = self.archive()
+        with patch.object(Document, "ZIP_MEMBER_MAX_SIZE", 10):
+            self.refused_with(
+                doc,
+                ["d.txt", "a.xml"],
+                BadRequest,
+                "A file is too big to download from the archive",
+            )
+        self.assertTrue(self.opened[0].closed)
+
+    def test_files_of_a_file_that_is_not_a_zip_are_not_found(self):
+        doc = self.document(
+            make_zip([("a", b"x"), ("b", b"y")]), "data.bin", "application/x-unknown"
+        )
+        self.refused_with(doc, ["a", "b"], NotFound, Document.NOT_A_ZIP)
+        self.assertEqual(self.opened, [])
+
+    def test_files_of_an_archive_stored_compressed_that_is_too_big(self):
+        doc = self.document(
+            make_zip([("a", b"x"), ("b", b"y")]), compress="yes", spy="real"
+        )
+        with patch.object(Document, "ZIP_SPOOL_MAX_SIZE", 1):
+            self.refused_with(
+                doc,
+                ["a", "b"],
+                BadRequest,
+                "The archive is stored compressed and is too big",
+            )
+        self.assertEqual(self.opened, [])
+
+    def test_files_of_an_archive_that_cannot_be_read_are_not_found(self):
+        doc = self.document(b"not a zip at all", name="data.zip")
+        with patch.object(Document, "logger") as logger:
+            self.refused_with(doc, ["a", "b"], NotFound, Document.NOT_A_ZIP)
+        self.assertTrue(logger.warning.called)
+        self.assertTrue(self.opened[0].closed)
 
     def test_the_files_are_chosen_with_post(self):
         request = post_request()
@@ -1190,8 +1247,9 @@ class HardeningTest(SelectionBase):
 
     def test_more_files_than_the_limit_are_refused_without_a_patch_too(self):
         names = ["f%03d.txt" % i for i in range(Document.ZIP_SELECTION_MAX_FILES + 1)]
+        archive = self.archive()
         with self.assertRaises(BadRequest):
-            self.select(self.archive(), names)
+            self.select(archive, names)
         self.assertEqual(self.opened, [])
 
     def test_the_page_can_ask_for_the_limit(self):
@@ -1212,8 +1270,10 @@ class HardeningTest(SelectionBase):
                 super().close()
 
         with patch.object(Document.tempfile, "SpooledTemporaryFile", Spy):
+            request = post_request()
             with self.assertRaises(RuntimeError):
-                doc.zip_selection(post_request(), response, names=["a.xml", "d.txt"])
+                doc.zip_selection(request, response, names=["a.xml", "d.txt"])
+            request = post_request()
             with self.assertRaises(RuntimeError):
-                doc.zip_member("a.xml", post_request(), response)
+                doc.zip_member("a.xml", request, response)
         self.assertEqual(closed, [1, 1])

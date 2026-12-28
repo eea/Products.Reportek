@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from AccessControl.ZopeGuards import guarded_getattr
+from zExceptions import Unauthorized
 from ZPublisher.pubevents import PubStart
 
 from Products.Reportek.session import (
@@ -43,8 +44,8 @@ class TestZopeBeakerSessionWrapper(unittest.TestCase):
         self.assertNotIn("a", self.wrapper)
 
     def test_has_key(self):
-        self.assertTrue("a" in self.wrapper)
-        self.assertFalse("nonexistent" in self.wrapper)
+        self.assertIn("a", self.wrapper)
+        self.assertNotIn("nonexistent", self.wrapper)
 
     def test_getId(self):
         self.assertEqual(self.wrapper.getId(), "mock_id_123")
@@ -70,7 +71,7 @@ class TestZopeBeakerSessionWrapper(unittest.TestCase):
 
         self.assertEqual(self.wrapper["e"], 5)
 
-        self.assertTrue("e" in self.wrapper)
+        self.assertIn("e", self.wrapper)
 
         del self.wrapper["e"]
         self.assertNotIn("e", self.beaker)
@@ -85,7 +86,7 @@ class TestZopeBeakerSessionWrapper(unittest.TestCase):
         self.assertTrue(guarded_getattr(self.wrapper, "invalidate"))
 
         # Ensure that private attributes are NOT accessible via guarded_getattr
-        with self.assertRaises(Exception) as context:
+        with self.assertRaises(Unauthorized) as context:
             guarded_getattr(self.wrapper, "_beaker_session")
 
         # In RestrictedPython, accessing _ attributes throws an
