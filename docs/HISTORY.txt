@@ -1,7 +1,7 @@
 Changelog
 =========
 
-102.7-dev0 - (unreleased)
+102.7 - (2026-12-30)
 ---------------------------
 * Jenkinsfile: the test and coverage runs get the source from the Jenkins
         checkout, streamed into the container (the image has no git anymore)
