@@ -2,24 +2,23 @@
 // since some code (and tests) only behave as CDR or BDR when it is.
 // python-cas (the bdr-cas extra, the versions of the BDR image) is installed
 // so that the EU Login tests run instead of being skipped.
+// The image has no git: the source is checked out here and streamed into the
+// container with tar (extracted there by its user, who can then write to it).
 def runTests(String deployment) {
   node(label: 'docker') {
     def container = "${env.BUILD_TAG}-base-z5-tests-${deployment.toLowerCase()}"
     try {
-      def git_cmd = env.CHANGE_ID ?
-          "git clone ${env.GIT_SRC} /opt/zope/src/Products.Reportek && cd /opt/zope/src/Products.Reportek && git fetch origin pull/${env.CHANGE_ID}/head && git checkout FETCH_HEAD" :
-          "git clone --branch ${env.BRANCH_NAME} --single-branch ${env.GIT_SRC} /opt/zope/src/Products.Reportek"
-
-      withEnv(["GIT_CMD=${git_cmd}", "CONTAINER_NAME=${container}", "DEPLOYMENT=${deployment}"]) {
+      checkout scm
+      withEnv(["CONTAINER_NAME=${container}", "DEPLOYMENT=${deployment}"]) {
         sh '''
             docker pull eeacms/reportek-base-dr:latest
-            docker run -i --name="${CONTAINER_NAME}" \
+            tar -C "$WORKSPACE" --exclude=./.git -cf - . | docker run -i --name="${CONTAINER_NAME}" \
                 -e GIT_NAME="${GIT_NAME}" \
                 -e GIT_BRANCH="${BRANCH_NAME}" \
                 -e GIT_CHANGE_ID="${CHANGE_ID}" \
                 -e REPORTEK_DEPLOYMENT="${DEPLOYMENT}" \
                 eeacms/reportek-base-dr:latest \
-                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && /docker-entrypoint.sh tests"
+                sh -c "mkdir -p /opt/zope/src/Products.Reportek && tar -xf - -C /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && /docker-entrypoint.sh tests"
         '''
       }
     } finally {
@@ -161,19 +160,16 @@ pipeline {
             node(label: 'docker') {
               script {
                 try {
-                    def git_cmd = env.CHANGE_ID ?
-                        "git clone ${env.GIT_SRC} /opt/zope/src/Products.Reportek && cd /opt/zope/src/Products.Reportek && git fetch origin pull/${env.CHANGE_ID}/head && git checkout FETCH_HEAD" :
-                        "git clone --branch ${env.BRANCH_NAME} --single-branch ${env.GIT_SRC} /opt/zope/src/Products.Reportek"
-
-                    withEnv(["GIT_CMD=${git_cmd}", "CONTAINER_NAME=${env.BUILD_TAG}-base-z5-coverage"]) {
+                    checkout scm
+                    withEnv(["CONTAINER_NAME=${env.BUILD_TAG}-base-z5-coverage"]) {
                         sh '''
                             docker pull eeacms/reportek-base-dr:latest
-                            docker run -i --name="${CONTAINER_NAME}" \
+                            tar -C "$WORKSPACE" --exclude=./.git -cf - . | docker run -i --name="${CONTAINER_NAME}" \
                                 -e GIT_NAME="${GIT_NAME}" \
                                 -e GIT_BRANCH="${BRANCH_NAME}" \
                                 -e GIT_CHANGE_ID="${CHANGE_ID}" \
                                 eeacms/reportek-base-dr:latest \
-                                sh -c "mkdir -p /opt/zope/src && ${GIT_CMD} && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && bash /opt/zope/src/Products.Reportek/extras/coverage-all.sh"
+                                sh -c "mkdir -p /opt/zope/src/Products.Reportek && tar -xf - -C /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m ensurepip && /opt/zope/bin/python -m pip install --no-deps -e /opt/zope/src/Products.Reportek && /opt/zope/bin/python -m pip install --no-deps python-cas==1.6.0 defusedxml==0.7.1 && rm -rf /opt/zope/lib/python3.12/site-packages/Products/Reportek && bash /opt/zope/src/Products.Reportek/extras/coverage-all.sh"
                             mkdir -p xunit-reports/CDR xunit-reports/BDR
                             docker cp "${CONTAINER_NAME}:/opt/zope/src/${GIT_NAME}/xunit-CDR/testreports/." xunit-reports/CDR/ || true
                             docker cp "${CONTAINER_NAME}:/opt/zope/src/${GIT_NAME}/xunit-BDR/testreports/." xunit-reports/BDR/ || true
