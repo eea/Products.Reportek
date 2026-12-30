@@ -1,9 +1,12 @@
 """The workflow graph of a process: the graphviz source made from its
 activities and transitions, and the pages that show it (the converter is
-replaced, nothing is sent)."""
+replaced, but for one test that sends a graph to the test stack's converter,
+when there is one)."""
 
+import base64
 from unittest.mock import Mock, patch
 
+import requests
 from OFS.Folder import Folder
 from OFS.SimpleItem import SimpleItem
 
@@ -87,6 +90,64 @@ class ProcessGraphTest(BaseTest):
         self.assertIn('BGCOLOR="lightblue"', node("Begin"))
         self.assertIn('BGCOLOR="pink"', node("End"))
 
+    def test_a_condition_with_quotes_is_escaped(self):
+        condition = r'python:here.s == "a\b"'
+        self.proc.addTransition("t6", "Draft", "Check", condition=condition)
+        dot = process_to_dot(self.proc)["dot"]
+        self.assertIn(r'[ labeltooltip = "python:here.s == \"a\\b\""]', dot)
+
+    def test_ids_that_are_not_graph_ids_are_quoted(self):
+        self.proc.addActivity("check-2.b")
+        self.proc.addActivity("automatic_quality_check")  # no capitals
+        self.proc.addTransition("t6", "Check", "check-2.b")
+        self.proc.addTransition("t7", "check-2.b", "automatic_quality_check")
+        graph = process_to_dot(self.proc)
+        dot = graph["dot"]
+        self.assertIn('Check -> "check-2.b";', dot)
+        self.assertIn('"check-2.b" -> "";', dot)
+        self.assertIn(' "check-2.b" [ tooltip = "check-2.b",', dot)
+        # the legend keeps the plain short names
+        self.assertEqual("", graph["shorts"]["automatic_quality_check"])
+        # an empty label is not one graphviz takes: a blank one instead
+        self.assertNotIn('<FONT POINT-SIZE="50.0"></FONT>', dot)
+        self.assertIn('<FONT POINT-SIZE="50.0"> </FONT>', dot)
+
+    def test_the_process_id_is_quoted(self):
+        self.app.WorkflowEngine.manage_addProcess('wf "q"', BeginEnd=1)
+        dot = process_to_dot(self.app.WorkflowEngine['wf "q"'])["dot"]
+        self.assertTrue(dot.startswith('digraph "wf \\"q\\" workflow"{'))
+
+    def test_a_process_without_begin_and_end_has_no_such_nodes(self):
+        self.app.WorkflowEngine.manage_addProcess("bare")
+        dot = process_to_dot(self.app.WorkflowEngine.bare)["dot"]
+        self.assertNotIn("doublecircle", dot)
+        self.assertNotIn("doubleoctagon", dot)
+
+    def test_the_label_text_is_html_escaped(self):
+        self.app.WorkflowEngine.addApplication("OddApp", "Templates/a&b")
+        self.proc.addActivity("Odd", application="OddApp")
+        dot = process_to_dot(self.proc)["dot"]
+        self.assertIn("Templates/a&amp;b", dot)
+        self.assertNotIn("Templates/a&b", dot)
+
+    def test_a_graph_with_odd_names_is_valid(self):
+        """Sent to the real converter, when the test stack has one."""
+        self.proc.addActivity("check-2.b")
+        self.proc.addActivity("automatic_quality_check")
+        self.proc.addTransition(
+            "t6", "Check", "check-2.b", condition='python:here.s == "a"'
+        )
+        self.proc.addTransition("t7", "check-2.b", "automatic_quality_check")
+        dot = process_to_dot(self.proc)["dot"]
+        url = self.app.Converters.get_local_http_converters_url()
+        try:
+            resp = requests.post(
+                url + "convert/graphviz_svg", files={"file": dot}, timeout=30
+            )
+        except requests.RequestException:
+            self.skipTest("no converter")
+        self.assertEqual(resp.status_code, 200, resp.text[:300])
+
     def test_legend(self):
         legend = self.proc.workflow_graph_legend()
         names = [i["short_name"] for i in legend]
@@ -110,9 +171,56 @@ class ProcessGraphTest(BaseTest):
 
     @patch("Products.Reportek.process.requests.post")
     def test_graph_error_image(self, post):
-        post.return_value = Mock(status_code=500)
+        post.return_value = Mock(status_code=500, content=b"", text="")
         out = self.proc.workflow_graph(None, Mock())
         self.assertTrue(out.startswith(b"\x89PNG"))
+
+    @patch("Products.Reportek.process.requests.post")
+    def test_an_svg_graph_that_fails_is_the_error_image(self, post):
+        # the converter sends graphviz's error base64 encoded
+        error = base64.b64encode(b"Error: syntax error in line 3")
+        post.return_value = Mock(status_code=500, content=error, text=error.decode())
+        response = Mock()
+        with patch("Products.Reportek.process.logger") as logger:
+            out = self.proc.workflow_graph(None, response, output="svg")
+        # why it failed, as the converter says
+        warning = str(logger.warning.call_args)
+        self.assertIn("500", warning)
+        self.assertIn("Error: syntax error in line 3", warning)
+        self.assertTrue(out.startswith(b"\x89PNG"))
+        response.setHeader.assert_called_with("Content-Type", "image/png")
+
+    @patch("Products.Reportek.process.requests.post")
+    def test_an_unreachable_converter_gives_the_error_image(self, post):
+        post.side_effect = requests.ConnectionError("refused")
+        for output in ("png", "svg"):
+            response = Mock()
+            with patch("Products.Reportek.process.logger") as logger:
+                out = self.proc.workflow_graph(None, response, output=output)
+            self.assertTrue(out.startswith(b"\x89PNG"))
+            response.setHeader.assert_called_with("Content-Type", "image/png")
+            self.assertIn("refused", str(logger.warning.call_args))
+        response = Mock()
+        out = self.proc.workflow_graph_help(None, response)
+        self.assertTrue(out.startswith(b"\x89PNG"))
+        response.setHeader.assert_called_with("Content-Type", "image/png")
+
+    @patch("Products.Reportek.process.requests.post")
+    def test_an_answer_that_is_not_base64_is_logged_as_it_is(self, post):
+        post.return_value = Mock(
+            status_code=502, content=b"Bad Gateway!", text="Bad Gateway!"
+        )
+        with patch("Products.Reportek.process.logger") as logger:
+            self.proc.workflow_graph(None, Mock(), output="svg")
+        self.assertIn("Bad Gateway!", str(logger.warning.call_args))
+
+    @patch("Products.Reportek.process.requests.post")
+    def test_the_converter_is_not_waited_for_forever(self, post):
+        post.return_value = Mock(status_code=200, content=b"image")
+        self.proc.workflow_graph(None, Mock())
+        self.assertTrue(post.call_args[1]["timeout"])
+        self.proc.workflow_graph_help(None, Mock())
+        self.assertTrue(post.call_args[1]["timeout"])
 
     @patch("Products.Reportek.process.requests.post")
     def test_graph_help(self, post):
@@ -121,7 +229,7 @@ class ProcessGraphTest(BaseTest):
         self.assertEqual(b"help", self.proc.workflow_graph_help(None, response))
         self.assertIn(b"digraph", post.call_args[1]["files"]["file"])
         response.setHeader.assert_called_once_with("Content-Type", "image/png")
-        post.return_value = Mock(status_code=500)
+        post.return_value = Mock(status_code=500, content=b"", text="")
         self.assertTrue(
             self.proc.workflow_graph_help(None, response).startswith(b"\x89PNG")
         )

@@ -3,6 +3,12 @@ Changelog
 
 102.7-dev0 - (unreleased)
 ---------------------------
+* bug fix: the workflow graph of a process with a transition condition
+        that has double quotes was not drawn (the condition, the ids and the
+        labels are now escaped); when the converters cannot draw a graph, it
+        is the error image and the reason is logged (the SVG graph of the
+        process page was blank); the converters are waited for at most 60
+        seconds
 
 102.6 - (2026-12-28)
 ---------------------------

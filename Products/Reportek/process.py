@@ -1,4 +1,10 @@
+import base64
+import binascii
+import html
+import logging
+import re
 from io import StringIO
+from pathlib import Path
 
 import requests
 
@@ -8,27 +14,33 @@ from AccessControl.class_init import InitializeClass
 from App.Dialogs import MessageDialog
 from DateTime import DateTime
 from OFS.Folder import Folder
-from pathlib import Path
 from zope.interface import implementer
 from ZPublisher import zpublish
 
 from Products.PageTemplates.PageTemplateFile import PageTemplateFile
 from Products.Reportek import constants
 from Products.Reportek.CatalogAware import CatalogAware
-from Products.Reportek.interfaces import IProcess
-from Products.Reportek.RepUtils import getToolByName, safe_redirect_url
 from Products.Reportek.constants import (
     METATYPE_ACTIVITY,
     METATYPE_PROCESS,
     METATYPE_TRANSITION,
 )
+from Products.Reportek.interfaces import IProcess
 from Products.Reportek.permissions import manage_openflow
+from Products.Reportek.RepUtils import getToolByName, safe_redirect_url
 
 # Product imports
 from .activity import activity
 from .transition import transition
 
 CycleError = "CycleError"  # For _topsort()
+
+logger = logging.getLogger("Reportek")
+# seconds to wait for the converters to draw a workflow graph
+GRAPHVIZ_TIMEOUT = 60
+# a name graphviz takes as it is; any other is written as a quoted string
+DOT_ID = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
+DOT_KEYWORDS = {"node", "edge", "graph", "digraph", "subgraph", "strict"}
 
 manage_addProcessForm = PageTemplateFile("zpt/Workflow/process_add.zpt", globals())
 
@@ -399,18 +411,9 @@ class process(CatalogAware, Folder):
 
     def workflow_graph_help(self, REQUEST, RESPONSE):
         """Workflow graph description"""
-        converters_url = self.Converters.get_local_http_converters_url()
-        converter_path = "convert/graphviz"
         dot = Path(__file__).parent / "www" / "workflow_graph_description.dot"
-        resp = requests.post(
-            converters_url + converter_path, files={"file": dot.read_bytes()}
-        )
-        if resp.status_code == 200:
-            out = resp.content
-        else:
-            www = Path(__file__).parent / "www"
-            out = (www / "images" / "graphviz-error.png").read_bytes()
-        RESPONSE.setHeader("Content-Type", "image/png")
+        out, content_type = self._graphviz(dot.read_bytes())
+        RESPONSE.setHeader("Content-Type", content_type)
         return out
 
     security.declarePublic("workflow_graph_legend")
@@ -425,29 +428,57 @@ class process(CatalogAware, Folder):
 
     def workflow_graph(self, REQUEST, RESPONSE, output="png"):
         """graphical representation of the workflow state machine"""
-        converters_url = self.Converters.get_local_http_converters_url()
         graph_data = process_to_dot(self)
-        converter_path = "convert/graphviz"
-        if output == "svg":
-            converter_path = "convert/graphviz_svg"
-        resp = requests.post(
-            converters_url + converter_path, files={"file": graph_data["dot"]}
-        )
-
-        if resp.status_code == 200:
-            out = resp.content
-
-        elif output == "png":
-            www = Path(__file__).parent / "www"
-            out = (www / "images" / "graphviz-error.png").read_bytes()
-
-        RESPONSE.setHeader("Content-Type", "image/png")
-        if output == "svg":
-            RESPONSE.setHeader("Content-Type", "image/svg+xml")
+        out, content_type = self._graphviz(graph_data["dot"], svg=output == "svg")
+        RESPONSE.setHeader("Content-Type", content_type)
         return out
+
+    def _graphviz(self, dot, svg=False):
+        """The graph drawn by the converters, as PNG (or SVG), and its
+        content type; the error image when they cannot draw it."""
+        converter_path = "convert/graphviz_svg" if svg else "convert/graphviz"
+        url = self.Converters.get_local_http_converters_url() + converter_path
+        try:
+            resp = requests.post(url, files={"file": dot}, timeout=GRAPHVIZ_TIMEOUT)
+        except requests.RequestException as err:
+            logger.warning("Workflow graph: the converter at %s failed: %s", url, err)
+        else:
+            if resp.status_code == 200:
+                return resp.content, "image/svg+xml" if svg else "image/png"
+            logger.warning(
+                "Workflow graph: the converter at %s answered %s: %s",
+                url,
+                resp.status_code,
+                _converter_error(resp)[:500],
+            )
+        www = Path(__file__).parent / "www"
+        return (www / "images" / "graphviz-error.png").read_bytes(), "image/png"
 
 
 InitializeClass(process)
+
+
+def _converter_error(resp):
+    """The error the converters answered with: graphviz's, which they send
+    base64 encoded, or their answer as it is."""
+    try:
+        return base64.b64decode(resp.content, validate=True).decode("utf-8", "replace")
+    except (binascii.Error, ValueError):
+        return resp.text
+
+
+def _dot_string(text):
+    """``text`` as a quoted graphviz string."""
+    escaped = str(text).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _dot_id(name):
+    """``name`` as a graphviz id: as it is when graphviz takes it so,
+    otherwise quoted."""
+    if DOT_ID.match(name) and name.lower() not in DOT_KEYWORDS:
+        return name
+    return _dot_string(name)
 
 
 def process_to_dot(process):
@@ -470,11 +501,14 @@ def process_to_dot(process):
             shorts[name] = sh
         return shorts[name]
 
+    def node(name):
+        return _dot_id(namify(name))
+
     cond_prefix = "python:"
     link_lines = []
     for t in process.objectValues(METATYPE_TRANSITION):
-        short_tr_from = namify(t.From)
-        short_tr_to = namify(t.To)
+        short_tr_from = node(t.From)
+        short_tr_to = node(t.To)
         # addTransition without a condition stores None
         condition = (t.condition or "").strip()
         cond_desc = condition
@@ -486,19 +520,21 @@ def process_to_dot(process):
         line = "{short_tr_from} -> {short_tr_to}".format(**locals())
         if condition:
             line += ' [ label = "{condition}" fontsize="40.0"] '.format(**locals())
-            line += ' [ labeltooltip = "{cond_desc}"] '.format(**locals())
-            line += ' [ URL = "{0}/manage_workspace" target="_top"] '.format(
-                t.absolute_url(1)
-            )
+            line += f" [ labeltooltip = {_dot_string(cond_desc)}] "
+            url = _dot_string(t.absolute_url(1) + "/manage_workspace")
+            line += f' [ URL = {url} target="_top"] '
 
         link_lines.append(line)
 
     dot = StringIO()
-    dot.write('digraph "%s workflow"{\n' % process.id)
+    dot.write(f"digraph {_dot_string(f'{process.id} workflow')}{{\n")
     dot.write("  rankdir=LR;\n")
     dot.write('  size="10,5"\n')
-    dot.write("  node [shape = doublecircle]; %s;\n" % namify(process.begin))
-    dot.write("  node [shape = doubleoctagon]; %s;\n" % namify(process.end))
+    # a process made without them has no begin and end activities
+    if process.begin:
+        dot.write(f"  node [shape = doublecircle]; {node(process.begin)};\n")
+    if process.end:
+        dot.write(f"  node [shape = doubleoctagon]; {node(process.end)};\n")
     dot.write("  node [shape = circle];\n")
 
     for line in link_lines:
@@ -557,13 +593,15 @@ def process_to_dot(process):
             act_color = "pink"
 
         dot.write(
-            " {0} [shape=none, margin=0, label = <{1}> ]; ".format(
-                namify(act.id),
+            " {} [shape=none, margin=0, label = <{}> ]; ".format(
+                node(act.id),
                 label_table.format(
-                    namify(act.id),
+                    # graphviz takes no empty label (a long id without
+                    # capitals has an empty short name): a blank one
+                    html.escape(namify(act.id)) or " ",
                     color,
-                    application_url,
-                    mapping_tooltip,
+                    html.escape(application_url),
+                    html.escape(mapping_tooltip),
                     (
                         "AUTO"
                         if act.mapped_application_details()["mapped_by_path"]
@@ -579,13 +617,10 @@ def process_to_dot(process):
         )
 
         dot.write(
-            ' {0} [ tooltip = {1}, labelfontsize="12"] '.format(namify(act.id), act.id)
+            f' {node(act.id)} [ tooltip = {_dot_string(act.id)}, labelfontsize="12"] '
         )
-        dot.write(
-            ' {0} [ URL = "{1}/manage_editForm" target="_top" ] '.format(
-                namify(act.id), act.id
-            )
-        )
+        edit_url = _dot_string(act.id + "/manage_editForm")
+        dot.write(f' {node(act.id)} [ URL = {edit_url} target="_top" ] ')
 
     dot.write("}\n")
     del shorts["-"]
