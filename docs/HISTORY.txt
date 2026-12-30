@@ -1,6 +1,9 @@
 Changelog
 =========
 
+102.8-dev0 - (unreleased)
+---------------------------
+
 102.7 - (2026-12-30)
 ---------------------------
 * Jenkinsfile: the test and coverage runs get the source from the Jenkins
