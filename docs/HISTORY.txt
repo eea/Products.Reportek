@@ -3,6 +3,8 @@ Changelog
 
 102.7-dev0 - (unreleased)
 ---------------------------
+* Jenkinsfile: the test and coverage runs get the source from the Jenkins
+        checkout, streamed into the container (the image has no git anymore)
 * bug fix: the workflow graph of a process with a transition condition
         that has double quotes was not drawn (the condition, the ids and the
         labels are now escaped); when the converters cannot draw a graph, it
